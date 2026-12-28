@@ -1,59 +1,61 @@
 # Tap2Shell
 
-SSH-клиент для Android. Написан заново по образцу возможностей JuiceSSH 3.2.2: код, значки и имя собственные, чужой код и ресурсы не использованы.
-Автор: Symo.
+An SSH client for Android. Written from scratch, with a feature set modelled on JuiceSSH 3.2.2. The code, icons and name are original; no third-party app code or resources were reused.
+Author: Symo.
 
-## Возможности
+## Features
 
-- Протоколы: SSH (пароль, ключи RSA и ED25519, вход через промежуточный узел), Mosh, Telnet, локальная оболочка.
-- Проброс портов: локальный, удалённый, SOCKS. Передача файлов по SFTP.
-- Подключения и группы, учётные записи с ключами, сниппеты, виджет, ссылки `ssh://`.
-- Автоматическое переподключение SSH и пробросов при обрыве или смене сети (отключается в настройках). Экран и история остаются, но на сервере открывается новая оболочка: чтобы не терять запущенные программы, используйте Mosh или `tmux`.
-- Поиск по истории терминала.
-- Своя панель клавиш: состав, порядок, собственные символы и команды.
-- Перенос данных: файл, зашифрованный паролем.
-- Секреты зашифрованы ключом из Android Keystore. Есть блокировка приложения: PIN или блокировка устройства.
-- Запрет снимков и записи экрана (включён по умолчанию).
-- Полное скрытие содержимого от служб специальных возможностей (включено по умолчанию). Для работы с TalkBack его нужно выключить.
-- Текст терминала по умолчанию не отдаётся службам специальных возможностей. Для TalkBack есть переключатель «Озвучивать терминал».
-- Предупреждение о включённых службах, способных читать экран (включено по умолчанию). Появляется, если полное скрытие выключено. Доверенные службы запоминаются.
+- Protocols: SSH (password, RSA and ED25519 keys, jump hosts), Mosh, Telnet, local shell.
+- Port forwarding: local, remote, SOCKS. File transfer over SFTP.
+- Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
+- SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell: use Mosh or `tmux` to keep programs running.
+- Search in the terminal history.
+- Customizable key panel: choose the keys and their order, add your own characters and commands.
+- Export and import through a password-encrypted file.
+- Secrets are encrypted with a key from the Android Keystore. The app can be locked with a PIN or the device lock.
+- Screenshots and screen recording are blocked (on by default).
+- All content is hidden from accessibility services (on by default). Turn this off to use TalkBack.
+- Terminal text is not exposed to accessibility services by default. The "Read terminal aloud" switch enables it for TalkBack.
+- A warning about enabled services that can read the screen (on by default). It appears when full hiding is off. Trusted services are remembered.
 
-## Управление терминалом
+## Using the terminal
 
-Касание терминала клавиатуру не открывает, её вызывает только значок ⌨:
+Tapping the terminal does not open the keyboard. Only the ⌨ icon does:
 
-- на панели клавиш, если она видна и ⌨ на ней есть;
-- иначе на верхней панели, если та включена;
-- если ⌨ не видно нигде, коснитесь терминала: в правом верхнем углу на 3 секунды появятся ⌨ и ⋮.
+- on the key panel, if the panel is visible and contains ⌨;
+- otherwise on the top bar, if it is enabled;
+- if ⌨ is not visible anywhere, tap the terminal: ⌨ and ⋮ appear in the top right corner for 3 seconds.
 
-Верхняя панель по умолчанию скрыта и включается в настройках. Без неё поиск, вставка, сниппеты, другие сеансы и отключение находятся в меню ⋮. Вставить текст можно также долгим нажатием или клавишей «Вставить», если добавить её на панель клавиш.
+The top bar is hidden by default and can be enabled in the settings. Without it, search, paste, snippets, other sessions and disconnect are in the ⋮ menu. You can also paste with a long press, or with the Paste key if you add it to the key panel.
 
-## Резервная копия
+## Backup
 
-«Настройки» → экспорт или импорт. В файл `.t2s` входят подключения, учётные записи с паролями и ключами, группы, сниппеты, пробросы, ключи узлов и обычные настройки. PIN и настройки защиты не входят. Файл зашифрован AES-256-GCM, ключ получен из пароля (PBKDF2-SHA256, 600 000 повторов). Забытый пароль восстановить нельзя.
+Settings → export or import. The `.t2s` file contains connections, identities with passwords and keys, groups, snippets, port forwards, host keys and general settings. The PIN and security settings are not included. The file is encrypted with AES-256-GCM using a key derived from the password (PBKDF2-SHA256, 600,000 iterations). A forgotten password cannot be recovered.
 
-## Языки
+## Languages
 
-Русский, English, українська, беларуская, Deutsch, français, español, italiano, português (Brasil), polski, Nederlands, Türkçe, Bahasa Indonesia, Tiếng Việt, 中文(简体), 日本語, 한국어 — тот же набор, что в Speak2Mic. По умолчанию язык системы, а если перевода нет — английский. Другой язык выбирается в «Настройки → Интерфейс → Язык», на Android 13 и новее также в системном разделе «Языки приложений».
+English, Русский, Українська, Беларуская, Deutsch, Français, Español, Italiano, Português (Brasil), Polski, Nederlands, Türkçe, Bahasa Indonesia, Tiếng Việt, 中文(简体), 日本語, 한국어. The system language is used by default, with English as the fallback. Another language can be selected in the interface section of the settings and, on Android 13 and later, in the system app language settings.
 
-Старые алгоритмы SSH по умолчанию выключены и включаются отдельно для каждого подключения. SSH-1 не поддерживается.
+## Compatibility
 
-## Модули
+Android 8.0 and later. Legacy SSH algorithms are off by default and are enabled per connection. SSH-1 is not supported.
 
-| Каталог | Назначение |
+## Modules
+
+| Directory | Purpose |
 |---|---|
-| `app` | интерфейс, сеансы, защита |
-| `data` | база, шифрование, настройки |
-| `terminal` | терминал; `vendor/termux` — исходники Termux без правок |
-| `transport/api` | общий интерфейс протоколов |
-| `transport/{ssh,telnet,mosh,local,pty}` | по модулю на протокол |
-| `native` | сборка OpenSSL, protobuf, ncurses и Mosh |
-| `testbed` | серверы для тестов и запуск тестов |
+| `app` | user interface, sessions, protection |
+| `data` | database, encryption, settings |
+| `terminal` | terminal; `vendor/termux` holds unmodified Termux sources |
+| `transport/api` | common protocol interface |
+| `transport/{ssh,telnet,mosh,local,pty}` | one module per protocol, plus the shared PTY |
+| `native` | builds OpenSSL, protobuf, ncurses and Mosh |
+| `testbed` | test servers and test runners |
 
-Новый протокол — это новый модуль с `TransportProvider` и строка в реестре `App.kt`.
+To add a protocol, create a module with a `TransportProvider` and add a line to the registry in `App.kt`.
 
-Сборка, обновление библиотек и тесты описаны в [BUILDING.md](BUILDING.md).
+See [BUILDING.md](BUILDING.md) for building, updating libraries and testing.
 
-## Лицензия
+## License
 
-© 2026 Symo. Программа распространяется под [GPL-3.0](LICENSE). Лицензии сторонних компонентов перечислены в [NOTICE.md](NOTICE.md).
+© 2026 Symo. Released under the [GPL-3.0](LICENSE). Third-party licenses are listed in [NOTICE.md](NOTICE.md).

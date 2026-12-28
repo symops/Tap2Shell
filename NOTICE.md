@@ -1,14 +1,14 @@
-# Сторонние компоненты
+# Third-party components
 
-| Компонент | Лицензия | Где используется |
+| Component | License | Used in |
 |---|---|---|
-| Mosh | GPL-3.0 (с исключением для OpenSSL) | `libmosh-client.so`, отдельная программа внутри APK |
-| OpenSSL | Apache-2.0 | внутри `libmosh-client.so` |
-| protobuf | BSD-3-Clause | внутри `libmosh-client.so` |
-| ncurses | MIT-подобная (X11) | внутри `libmosh-client.so` |
+| Mosh | GPL-3.0 (with an OpenSSL exception) | `libmosh-client.so`, a separate program inside the APK |
+| OpenSSL | Apache-2.0 | inside `libmosh-client.so` |
+| protobuf | BSD-3-Clause | inside `libmosh-client.so` |
+| ncurses | MIT-style (X11) | inside `libmosh-client.so` |
 | Termux terminal-emulator, terminal-view | Apache-2.0 | `terminal/vendor` |
-| JSch (mwiede) | BSD-3-Clause | SSH и SFTP |
-| Bouncy Castle | MIT-подобная | алгоритмы SSH |
-| AndroidX, Jetpack Compose, Kotlin | Apache-2.0 | приложение |
+| JSch (mwiede) | BSD-3-Clause | SSH and SFTP |
+| Bouncy Castle | MIT-style | SSH algorithms |
+| AndroidX, Jetpack Compose, Kotlin | Apache-2.0 | the app |
 
-При распространении APK нужно выполнять условия GPL-3.0 для Mosh: приложить текст лицензии и дать доступ к исходному коду. Рецепт сборки лежит в `native/`.
+Anyone distributing the APK must comply with the GPL-3.0 for Mosh: include the license text and provide access to the source code. The build recipe is in `native/`.

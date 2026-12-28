@@ -1,46 +1,46 @@
-# Сборка
+# Building
 
-Нужны JDK 21 и Android SDK (platform 37.2, build-tools 37.0.0). Для нативной части — ещё NDK 29.0.14206865. Путь к SDK задаётся в `local.properties`.
+Requires JDK 21 and the Android SDK (platform 37.2, build-tools 37.0.0). The native part also needs NDK 29.0.14206865. Set the SDK path in `local.properties`.
 
 ```sh
-./gradlew :app:assembleDebug      # отладочная
-./gradlew :app:assembleRelease    # подписывается, если есть keystore.properties
+./gradlew :app:assembleDebug      # debug build
+./gradlew :app:assembleRelease    # signed if keystore.properties exists
 ```
 
-`keystore.properties`: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`. Файл и `keys/release.jks` в git не попадают.
-**Сохраните их копию:** без этого ключа нельзя выпустить обновление поверх установленного приложения.
+`keystore.properties` contains `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. This file and `keys/release.jks` are ignored by git.
+**Keep a backup of both:** without this key you cannot release an update that installs over the existing app.
 
-# Обновление библиотек
+# Updating libraries
 
-**Java и Kotlin** — версии в `gradle/libs.versions.toml`.
+**Java and Kotlin:** versions are in `gradle/libs.versions.toml`.
 
-**OpenSSL, protobuf, ncurses, Mosh** — версии и SHA-256 в `native/versions.env`:
+**OpenSSL, protobuf, ncurses, Mosh:** versions and SHA-256 sums are in `native/versions.env`:
 
 ```sh
-native/update.sh OPENSSL 3.5.11   # скачать, записать версию и контрольную сумму
-native/build.sh                   # пересобрать только то, что изменилось
+native/update.sh OPENSSL 3.5.11   # download, record the version and checksum
+native/build.sh                   # rebuild only what changed
 ```
 
-OpenSSL использует только Mosh. SSH работает на JSch и Bouncy Castle.
+Only Mosh uses OpenSSL. SSH runs on JSch and Bouncy Castle.
 
-**Терминал Termux** — `terminal/vendor/update-termux.sh`. Наши изменения лежат отдельно, в `terminal/src`.
+**Termux terminal:** `terminal/vendor/update-termux.sh`. Our changes are kept separately in `terminal/src`.
 
-# Тесты
+# Tests
 
 ```sh
-./gradlew :transport:api:test :transport:ssh:test :transport:telnet:test :app:testDebugUnitTest   # без Android
-testbed/matrix.sh up                                   # серверы от Debian 5 до 13
-testbed/run.sh <serial> ProtocolMatrixTest             # протоколы и их версии
-testbed/run.sh <serial> UiTest                         # интерфейс
-testbed/run.sh <serial> BackupTest                     # резервная копия
-testbed/run.sh <serial> SpyTest                        # защита против настоящей службы спец. возможностей
+./gradlew :transport:api:test :transport:ssh:test :transport:telnet:test :app:testDebugUnitTest   # no Android device needed
+testbed/matrix.sh up                                   # servers from Debian 5 to 13
+testbed/run.sh <serial> ProtocolMatrixTest             # protocols and their versions
+testbed/run.sh <serial> UiTest                         # user interface
+testbed/run.sh <serial> BackupTest                     # backup
+testbed/run.sh <serial> SpyTest                        # protection against a real accessibility service
 testbed/matrix.sh down
 ```
 
-При сбое `UiTest` снимок и дерево экрана остаются в `/sdcard/Android/data/com.symo.tap2shell.debug/files`.
+When a `UiTest` fails, a screenshot and the view hierarchy are saved to `/sdcard/Android/data/com.symo.tap2shell.debug/files`.
 
-Эмулятор Android 8 на новых версиях эмулятора падает с Kernel panic. Помогает `-feature -GLDMA … -qemu -m 3072`.
+The Android 8 image crashes with a kernel panic on recent emulator versions. Adding `-feature -GLDMA … -qemu -m 3072` helps.
 
-## Переводы
+# Translations
 
-Строки лежат в `app/src/main/res/values*/strings.xml`, английский — основной (`values`), индонезийский — в `values-in` (так его называет Android). Новую строку нужно добавить во все языки: полноту, подстановки и формы числа проверяет `./gradlew :app:testDebugUnitTest`. Новый язык — это каталог `values-<код>` и строка в `Languages.kt`.
+Strings are in `app/src/main/res/values*/strings.xml`. English is the base (`values`); Indonesian is in `values-in`, the name Android uses for it. Add every new string to all languages: `./gradlew :app:testDebugUnitTest` checks completeness, placeholders and plural forms. To add a language, create a `values-<code>` directory and add a line to `Languages.kt`.
