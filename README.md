@@ -8,7 +8,7 @@ Author: Symo.
 - Protocols: SSH (password, RSA and ED25519 keys, jump hosts), Mosh, Telnet, local shell.
 - IPv6 and IPv4: IPv6 is tried first, with a quick fallback to the other addresses of the host. A connection can be limited to one of them.
 - Custom DNS servers (plain DNS, unencrypted), if the system ones are not suitable.
-- Port forwarding: local, remote, SOCKS. File transfer over SFTP.
+- Port forwarding: local, remote, SOCKS. File transfer over SCP and SFTP. SCP also works on servers without the SFTP program.
 - Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
 - SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell: use Mosh or `tmux` to keep programs running.
 - Connection log: addresses, server version, host key, algorithms, login methods and errors, without passwords and keys. Open it from the ⋮ menu of a connection or of the terminal.
@@ -20,7 +20,7 @@ Author: Symo.
 - The preview in the list of recent apps is hidden (on by default), even if screenshots are allowed.
 - All content is hidden from accessibility services (on by default). Turn this off to use TalkBack.
 - Terminal text is not exposed to accessibility services by default. The "Read terminal aloud" switch enables it for TalkBack.
-- A warning about enabled services that can read the screen (on by default). It appears when full hiding is off. Trusted services are remembered.
+- A warning about enabled services that can read the screen (on by default). With full hiding on it is only a short note at the bottom of the screen; with hiding off it is a dialog with a choice. Trusted services are remembered.
 
 ## Using the terminal
 

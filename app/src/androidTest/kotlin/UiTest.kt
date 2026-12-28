@@ -39,7 +39,7 @@ class UiTest {
     }
     @Before fun start() {
         Configurator.getInstance().waitForIdleTimeout = 300; Configurator.getInstance().uiAutomationFlags = android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES
-        grant(); d.wakeUp(); shell("wm dismiss-keyguard")
+        grant(); d.wakeUp(); shell("wm dismiss-keyguard"); shell("cmd statusbar collapse")
         onMain { app.sessions.closeAll(); app.settings.setPin(null); if (android.os.Build.VERSION.SDK_INT >= 33) app.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList(); app.settings.update { Prefs(hideFromAccessibility = false, topBar = true) }; app.lock.locked.value = false; MainActivity.pending.value = null }
         app.deleteAll()
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); assertNotNull("the app did not appear", d.wait(Until.findObject(By.pkg(pkg)), 60_000))
@@ -282,6 +282,35 @@ class UiTest {
         val c = runBlocking { app.dao.allConnections().single() }; val f = app.logs.lines(app.logs.key(c)); waitFor("the end is logged") { f.value.last().endsWith("session closed, exit code 0") }
         runBlocking { app.dao.save(c.copy(port = 1)) }; find(By.text("ssh · $HOST:1")).click(); waitFor("the failure is logged") { f.value.any { "$HOST port 1: " in it } && "session ended: " in f.value.last() }
         assertEquals("one header per attempt", 2, f.value.count { "---" in it })
+    }
+    /** A server without the SFTP program: SCP is first in the menu, the SFTP error explains itself and leads to SCP without another login. */
+    @Test fun filesOverScpWhenThereIsNoSftp() {
+        val port = servers.last().base + 3; runBlocking { app.dao.save(Connection(name = "bench", host = HOST, port = port)) }
+        fun menu(id: Int) { find(By.text("bench")); find(By.desc(s(R.string.more))).click(); val a = find(By.text(s(R.string.files_scp))).visibleBounds.top; assertTrue("SCP must be above SFTP", a < find(By.text(s(R.string.files))).visibleBounds.top); find(By.text(s(id))).click() }
+        fun login() { field(R.string.username, USER); tap(R.string.ok); if (d.wait(Until.hasObject(By.text(s(R.string.trust))), 6000)) tap(R.string.trust); find(By.text("$USER@$HOST")); field(R.string.password, PASS); tap(R.string.ok) }
+        // Several times: the drop that JSch may cause depends on timing
+        repeat(4) { menu(R.string.files); login(); find(By.text(s(R.string.sftp_missing)), 20_000); tap(R.string.ok); find(By.desc(s(R.string.settings))) }
+        menu(R.string.files); login(); find(By.text(s(R.string.sftp_missing)), 20_000); assertEquals("the connection is kept", 1, app.sessions.files.value.size)
+        find(By.text(s(R.string.use_scp))).click(); find(By.text("/home/$USER"), 20_000); assertFalse("asked for the password again", d.hasObject(By.text(s(R.string.password))))
+        find(By.text("..")).click(); find(By.text(USER)); find(By.text("/home")); find(By.text(USER)).click(); find(By.text("/home/$USER"))
+        find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); waitFor("disconnected") { app.sessions.files.value.isEmpty() }
+        menu(R.string.files_scp); login(); find(By.text("/home/$USER"), 20_000); find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings)))
+        val log = app.logs.lines(app.logs.key(runBlocking { app.dao.allConnections().single() })).value.joinToString("\n"); assertTrue(log, "SFTP: failed: There is no SFTP program" in log && "SCP: opening" in log)
+        // The log can be opened from the error
+        menu(R.string.files); login(); find(By.text(s(R.string.sftp_missing)), 20_000); find(By.text(s(R.string.conn_log))).click(); find(By.textContains("SFTP: failed:")); waitFor("disconnected") { app.sessions.files.value.isEmpty() }
+    }
+    /** The button in the notification opens the app with a question instead of dropping everything at once. */
+    @Test fun disconnectAllIsConfirmed() {
+        val button = By.text(java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(s(R.string.disconnect_all)), java.util.regex.Pattern.CASE_INSENSITIVE)); val sure = By.text(s(R.string.disconnect_all_sure)); val yes = By.clickable(true).hasDescendant(By.text(s(R.string.disconnect_all)))
+        openLocal(); d.pressBack(); find(By.desc(s(R.string.settings))); openLocal(); assertEquals(2, app.sessions.activeCount)
+        fun press() { d.pressHome(); Thread.sleep(1000); d.openNotification()
+            // Next to other notifications ours is collapsed, and the button is hidden until it is expanded
+            val row = find(By.textContains(app.resources.getQuantityString(R.plurals.active, 2, 2))).visibleBounds.centerY()
+            if (d.wait(Until.findObject(button), 2000) == null) d.findObjects(By.desc("Expand")).minBy { kotlin.math.abs(it.visibleBounds.centerY() - row) }.click()
+            find(button).click(); find(sure, 20_000)
+        }
+        press(); assertEquals("nothing is dropped before the answer", 2, app.sessions.activeCount); find(By.text(s(R.string.cancel))).click(); Thread.sleep(700); assertEquals(2, app.sessions.activeCount); assertFalse(d.hasObject(sure))
+        press(); find(yes).click(); waitFor("all disconnected") { app.sessions.activeCount == 0 }; find(By.desc(s(R.string.settings))); assertFalse(d.hasObject(sure))
     }
     /** Disconnecting asks first, everywhere; removing a finished session does not. */
     @Test fun disconnectIsConfirmed() {

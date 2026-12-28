@@ -46,6 +46,7 @@
     <string name="no_snippets">Nog geen snippets</string>
     <string name="no_group">Geen groep</string>
     <string name="group">Groep</string>
+    <string name="files_scp">Bestanden (SCP)</string>
     <string name="files">Bestanden (SFTP)</string>
     <string name="shortcut">Toevoegen aan startscherm</string>
     <string name="connection_gone">Deze verbinding bestaat niet meer</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">Nog leeg. Maak verbinding en de stappen verschijnen hier. Het logboek bevat geen wachtwoorden of sleutels en blijft bewaard tot de app wordt gesloten</string>
     <string name="copy_log">Logboek kopiëren</string>
     <string name="disconnect_sure">De sessie wordt beëindigd en gestarte programma’s kunnen stoppen</string>
+    <string name="disconnect_all_sure">Alle sessies, bestandsoverdrachten en poortdoorsturingen worden beëindigd en gestarte programma’s kunnen stoppen</string>
+    <string name="a11y_note">Kan het scherm lezen: %1$s. Tap2Shell verbergt de inhoud ervoor</string>
+    <string name="dont_show">Niet meer tonen</string>
+    <string name="use_scp">Openen via SCP</string>
+    <string name="sftp_refused">SFTP is uitgeschakeld op de server. De regel ‘Subsystem sftp’ in sshd_config schakelt het in</string>
+    <string name="sftp_missing">Het SFTP-programma ontbreekt op de server. Het heet meestal sftp-server en hoort bij OpenSSH</string>
+    <string name="sftp_not_started">Het SFTP-programma is niet gestart op de server</string>
+    <string name="sftp_noise">De server stuurde tekst in plaats van gegevens. Die komt mogelijk uit .bashrc of een soortgelijk bestand</string>
     <plurals name="active"><item quantity="one">%d actieve verbinding</item><item quantity="other">%d actieve verbindingen</item></plurals>
 </resources>

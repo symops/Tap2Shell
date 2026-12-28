@@ -46,6 +46,7 @@
     <string name="no_snippets">아직 스니펫이 없습니다</string>
     <string name="no_group">그룹 없음</string>
     <string name="group">그룹</string>
+    <string name="files_scp">파일 (SCP)</string>
     <string name="files">파일 (SFTP)</string>
     <string name="shortcut">홈 화면에 추가</string>
     <string name="connection_gone">이 연결은 더 이상 존재하지 않습니다</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">아직 비어 있습니다. 연결하면 단계가 여기에 표시됩니다. 로그에는 비밀번호나 키가 포함되지 않으며 앱을 닫을 때까지 보관됩니다</string>
     <string name="copy_log">로그 복사</string>
     <string name="disconnect_sure">세션이 종료되며 실행 중인 프로그램이 중지될 수 있습니다</string>
+    <string name="disconnect_all_sure">모든 세션, 파일 전송, 포트 포워딩이 종료되며 실행 중인 프로그램이 중지될 수 있습니다</string>
+    <string name="a11y_note">화면을 읽을 수 있음: %1$s. Tap2Shell은 내용을 숨깁니다</string>
+    <string name="dont_show">다시 표시 안 함</string>
+    <string name="use_scp">SCP로 열기</string>
+    <string name="sftp_refused">서버에서 SFTP가 꺼져 있습니다. sshd_config의 “Subsystem sftp” 줄로 켤 수 있습니다</string>
+    <string name="sftp_missing">서버에 SFTP 프로그램이 없습니다. 보통 sftp-server라는 이름이며 OpenSSH에 포함됩니다</string>
+    <string name="sftp_not_started">서버에서 SFTP 프로그램이 시작되지 않았습니다</string>
+    <string name="sftp_noise">서버가 데이터 대신 텍스트를 보냈습니다. .bashrc 또는 비슷한 파일에서 나온 것일 수 있습니다</string>
     <plurals name="active"><item quantity="other">활성 연결 %d개</item></plurals>
 </resources>

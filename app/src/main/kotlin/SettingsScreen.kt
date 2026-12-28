@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
         (p.lock || p.blockScreenshots || p.hideFromAccessibility).let { always -> Toggle(stringResource(R.string.hide_recents), p.hideRecents || always, stringResource(R.string.hide_recents_hint), enabled = !always) { v -> set { it.copy(hideRecents = v) } } }
         Toggle(stringResource(R.string.speak_terminal), p.speakTerminal && !p.hideFromAccessibility, stringResource(R.string.speak_terminal_hint), !p.hideFromAccessibility) { v -> set { it.copy(speakTerminal = v) } }
         Toggle(stringResource(R.string.warn_a11y), p.warnAccessibility, stringResource(R.string.warn_a11y_hint)) { v -> set { it.copy(warnAccessibility = v) } }
-        if (p.trustedServices.isNotEmpty()) TextButton({ set { it.copy(trustedServices = emptySet()) } }) { Text(stringResource(R.string.forget_trusted)) }
+        if (p.trustedServices.isNotEmpty() || p.knownServices.isNotEmpty()) TextButton({ set { it.copy(trustedServices = emptySet(), knownServices = emptySet()) } }) { Text(stringResource(R.string.forget_trusted)) }
         Toggle(stringResource(R.string.lock), p.lock, stringResource(if (system || p.hasPin) R.string.lock_hint else R.string.lock_need_pin), enabled = p.lock || system || p.hasPin) { v ->
             // Enable only after a successful check, so that users cannot lock themselves out.
             if (v && system) app.lock.authenticate(a) { set { it.copy(lock = true) } } else set { it.copy(lock = v) } }

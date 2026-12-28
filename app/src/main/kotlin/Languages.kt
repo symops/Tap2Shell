@@ -7,6 +7,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import com.symo.tap2shell.transport.Dialer
+import com.symo.tap2shell.transport.ssh.SshLink
 import com.symo.tap2shell.transport.DnsClient
 import java.util.Locale
 
@@ -62,5 +63,9 @@ fun localized(message: String): String = when {
     message == Dialer.NO_V6 -> app.getString(R.string.no_ipv6)
     message == DnsClient.NOT_FOUND -> app.getString(R.string.dns_not_found)
     message == DnsClient.NO_ANSWER -> app.getString(R.string.dns_no_answer)
+    message.startsWith(SshLink.SFTP_REFUSED) -> app.getString(R.string.sftp_refused)
+    message.startsWith(SshLink.SFTP_MISSING) -> app.getString(R.string.sftp_missing)
+    message.startsWith(SshLink.SFTP_NOT_STARTED) -> app.getString(R.string.sftp_not_started) + message.removePrefix(SshLink.SFTP_NOT_STARTED)
+    message.startsWith(SshLink.SFTP_NOISE) -> app.getString(R.string.sftp_noise) + message.removePrefix(SshLink.SFTP_NOISE)
     else -> message
 }

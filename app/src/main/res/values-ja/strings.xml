@@ -46,6 +46,7 @@
     <string name="no_snippets">スニペットはまだありません</string>
     <string name="no_group">グループなし</string>
     <string name="group">グループ</string>
+    <string name="files_scp">ファイル (SCP)</string>
     <string name="files">ファイル (SFTP)</string>
     <string name="shortcut">ホーム画面に追加</string>
     <string name="connection_gone">この接続はもう存在しません</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">まだ何もありません。接続すると、ここに手順が表示されます。ログにはパスワードや鍵は含まれず、アプリを終了するまで保持されます</string>
     <string name="copy_log">ログをコピー</string>
     <string name="disconnect_sure">セッションが終了し、実行中のプログラムが停止する場合があります</string>
+    <string name="disconnect_all_sure">すべてのセッション、ファイル転送、ポート転送が終了し、実行中のプログラムが停止する場合があります</string>
+    <string name="a11y_note">画面を読み取れるサービス: %1$s。Tap2Shell の内容は隠されています</string>
+    <string name="dont_show">今後表示しない</string>
+    <string name="use_scp">SCP で開く</string>
+    <string name="sftp_refused">サーバーで SFTP が無効です。sshd_config の「Subsystem sftp」行で有効になります</string>
+    <string name="sftp_missing">サーバーに SFTP プログラムがありません。通常は sftp-server という名前で、OpenSSH に付属します</string>
+    <string name="sftp_not_started">サーバーで SFTP プログラムが起動しませんでした</string>
+    <string name="sftp_noise">サーバーがデータではなくテキストを送信しました。.bashrc などのファイルが出力している可能性があります</string>
     <plurals name="active"><item quantity="other">%d 件のアクティブな接続</item></plurals>
 </resources>

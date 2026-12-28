@@ -46,6 +46,7 @@
     <string name="no_snippets">Henüz komut parçası yok</string>
     <string name="no_group">Grup yok</string>
     <string name="group">Grup</string>
+    <string name="files_scp">Dosyalar (SCP)</string>
     <string name="files">Dosyalar (SFTP)</string>
     <string name="shortcut">Ana ekrana ekle</string>
     <string name="connection_gone">Bu bağlantı artık yok</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">Henüz boş. Bağlandığınızda adımlar burada görünür. Günlükte parola veya anahtar bulunmaz ve uygulama kapanana kadar saklanır</string>
     <string name="copy_log">Günlüğü kopyala</string>
     <string name="disconnect_sure">Oturum sona erecek ve içinde başlatılan programlar durabilir</string>
+    <string name="disconnect_all_sure">Tüm oturumlar, dosya aktarımları ve port yönlendirmeleri sona erecek ve başlatılan programlar durabilir</string>
+    <string name="a11y_note">Ekranı okuyabilir: %1$s. Tap2Shell içeriğini ondan gizler</string>
+    <string name="dont_show">Bir daha gösterme</string>
+    <string name="use_scp">SCP ile aç</string>
+    <string name="sftp_refused">Sunucuda SFTP kapalı. sshd_config içindeki “Subsystem sftp” satırı onu açar</string>
+    <string name="sftp_missing">Sunucuda SFTP programı yok. Genellikle sftp-server adını taşır ve OpenSSH ile gelir</string>
+    <string name="sftp_not_started">SFTP programı sunucuda başlamadı</string>
+    <string name="sftp_noise">Sunucu veri yerine metin gönderdi. Bu metin .bashrc veya benzeri bir dosyadan gelebilir</string>
     <plurals name="active"><item quantity="one">%d etkin bağlantı</item><item quantity="other">%d etkin bağlantı</item></plurals>
 </resources>

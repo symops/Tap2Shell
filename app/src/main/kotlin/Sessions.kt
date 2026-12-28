@@ -12,7 +12,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import com.symo.tap2shell.data.*
 import com.symo.tap2shell.transport.*
-import com.symo.tap2shell.transport.ssh.SftpClient
+import com.symo.tap2shell.transport.ssh.RemoteFiles
+import com.symo.tap2shell.transport.ssh.SftpUnavailable
 import com.symo.tap2shell.transport.ssh.SshLink
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
@@ -98,13 +99,17 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
 
 class LiveForward(val forward: PortForward) { val state = MutableStateFlow(State.CONNECTING); var link: SshLink? = null; var job: Job? = null }
 
-class LiveSftp(val connection: Connection) { var link: SshLink? = null; var client: SftpClient? = null }
+class LiveFiles(val connection: Connection) {
+    var link: SshLink? = null; var client: RemoteFiles? = null
+    /** Why there is no SFTP; the connection itself is open, so SCP can be used in it. */
+    var refusal: String? = null
+}
 
 /** All live connections of the app. Call from the main thread. */
 class Sessions(private val app: App) {
     val terminals = MutableStateFlow<List<LiveSession>>(emptyList())
     val forwards = MutableStateFlow<Map<Long, LiveForward>>(emptyMap())
-    val files = MutableStateFlow<List<LiveSftp>>(emptyList())
+    val files = MutableStateFlow<List<LiveFiles>>(emptyList())
     val errors = MutableSharedFlow<String>(extraBufferCapacity = 8)
     private var nextId = 1L
     private val hostKeys by lazy { RoomHostKeys(app.dao) }
@@ -187,17 +192,17 @@ class Sessions(private val app: App) {
     }
     fun stopForward(id: Long) { forwards.value[id]?.let { l -> app.prompts.cancel(l); l.link?.let { Thread(it::close).start() }; l.job?.cancel() } }
 
-    suspend fun openSftp(c: Connection): LiveSftp {
-        val s = LiveSftp(c); files.update { it + s }; changed()
+    suspend fun openFiles(c: Connection, scp: Boolean): LiveFiles {
+        val s = LiveFiles(c); files.update { it + s }; changed()
         try {
             app.logs.start(c); val link = SshLink(endpoint(c), env(s, c)); s.link = link
-            s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.sftp() } }
+            s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); if (scp) link.scp() else link.sftp() } }
             return s
-        } catch (e: Exception) { closeSftp(s); throw e }
+        } catch (e: SftpUnavailable) { s.refusal = e.message; return s } catch (e: Exception) { closeFiles(s); throw e }
     }
-    fun closeSftp(s: LiveSftp) { app.prompts.cancel(s); s.link?.let { Thread(it::close).start() }; files.update { it - s }; changed() }
+    fun closeFiles(s: LiveFiles) { app.prompts.cancel(s); s.link?.let { Thread(it::close).start() }; files.update { it - s }; changed() }
 
-    fun closeAll() { terminals.value.forEach(::close); forwards.value.keys.forEach(::stopForward); files.value.forEach(::closeSftp) }
+    fun closeAll() { terminals.value.forEach(::close); forwards.value.keys.forEach(::stopForward); files.value.forEach(::closeFiles) }
 
     /** The service is needed exactly as long as there are live connections. */
     fun changed() {

@@ -90,7 +90,9 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
                     supportingContent = { Text(if (c.type == Protocol.LOCAL) stringResource(R.string.local_shell) else "${c.type.name.lowercase()} · ${c.host}:${c.port}") },
                     trailingContent = { Menu(buildList {
                         add(Triple(R.string.edit, Icons.Default.Edit) { act.nav.navigate("connection/${c.id}") })
-                        if (c.type == Protocol.SSH || c.type == Protocol.MOSH) add(Triple(R.string.files, Icons.Default.Folder) { act.sftp(c) })
+                        if (c.type == Protocol.SSH || c.type == Protocol.MOSH) {
+                            add(Triple(R.string.files_scp, Icons.Default.Folder) { act.files(c, true) }); add(Triple(R.string.files, Icons.Default.Folder) { act.files(c, false) })
+                        }
                         if (c.type != Protocol.LOCAL) add(Triple(R.string.conn_log, Icons.AutoMirrored.Filled.Subject) { act.log(c) })
                         add(Triple(R.string.duplicate, Icons.Default.ContentCopy) { act.run { act.nav.navigate("connection/" + app.dao.save(c.copy(id = 0, name = c.title + " 2", useCount = 0))) } })
                         if (ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) add(Triple(R.string.shortcut, Icons.Default.AddToHomeScreen) {

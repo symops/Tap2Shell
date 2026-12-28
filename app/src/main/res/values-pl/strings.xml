@@ -46,6 +46,7 @@
     <string name="no_snippets">Nie ma jeszcze fragmentów</string>
     <string name="no_group">Bez grupy</string>
     <string name="group">Grupa</string>
+    <string name="files_scp">Pliki (SCP)</string>
     <string name="files">Pliki (SFTP)</string>
     <string name="shortcut">Dodaj do ekranu głównego</string>
     <string name="connection_gone">To połączenie już nie istnieje</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">Na razie pusto. Po połączeniu pojawią się tu kolejne kroki. Dziennik nie zawiera haseł ani kluczy i jest przechowywany do zamknięcia aplikacji</string>
     <string name="copy_log">Kopiuj dziennik</string>
     <string name="disconnect_sure">Sesja się zakończy, a uruchomione w niej programy mogą się zatrzymać</string>
+    <string name="disconnect_all_sure">Zakończą się wszystkie sesje, transfery plików i przekierowania portów, a uruchomione programy mogą się zatrzymać</string>
+    <string name="a11y_note">Może czytać ekran: %1$s. Tap2Shell ukrywa przed nią swoją treść</string>
+    <string name="dont_show">Nie pokazuj więcej</string>
+    <string name="use_scp">Otwórz przez SCP</string>
+    <string name="sftp_refused">SFTP jest wyłączone na serwerze. Włącza je wiersz „Subsystem sftp” w sshd_config</string>
+    <string name="sftp_missing">Na serwerze brakuje programu SFTP. Zwykle nazywa się sftp-server i jest częścią OpenSSH</string>
+    <string name="sftp_not_started">Program SFTP nie uruchomił się na serwerze</string>
+    <string name="sftp_noise">Serwer wysłał obcy tekst zamiast danych. Może pochodzić z .bashrc lub podobnego pliku</string>
     <plurals name="active"><item quantity="one">%d aktywne połączenie</item><item quantity="few">%d aktywne połączenia</item><item quantity="many">%d aktywnych połączeń</item><item quantity="other">%d aktywnego połączenia</item></plurals>
 </resources>

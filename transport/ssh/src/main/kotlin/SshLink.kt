@@ -11,6 +11,9 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.util.Base64
 
+/** The connection works, but the server does not offer SFTP: SCP may still do. */
+class SftpUnavailable(message: String, cause: Throwable) : IOException(message, cause)
+
 /** An authenticated SSH connection, through a chain of jump hosts if needed. */
 class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : Closeable {
     private val jsch = JSch()
@@ -22,22 +25,27 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
     /** IP of the host; null if the connection goes through a jump host. */
     @Volatile var remoteAddress: String? = null
         private set
+    /** What the user typed, for [sftp] to log in again without asking. Lives as long as the link. */
+    @Volatile private var typed: String? = null
+    @Volatile private var typedUser: String? = null
     val isConnected get() = session?.isConnected == true
     @Volatile private var socket: Socket? = null
-    private val dialer = Dialer(endpoint.host, endpoint.port, endpoint.family, env.log, env.resolve)
+    private fun newDialer() = Dialer(endpoint.host, endpoint.port, endpoint.family, env.log, env.resolve)
+    @Volatile private var dialer = newDialer()
     /** The phone no longer has the address this connection was made from: no replies will come, so there is no point in waiting for a timeout. */
     val orphaned: Boolean get() = parent?.orphaned ?: socket?.localAddress?.let { a -> !a.isLoopbackAddress && runCatching { NetworkInterface.getByInetAddress(a) == null }.getOrDefault(false) } ?: false
 
     fun connect() = try { login() } catch (e: Exception) { env.log("${endpoint.host}: failed: ${e.message ?: e}"); throw e }
 
     private fun login() {
-        parent?.connect()
+        parent?.takeUnless { it.isConnected }?.connect()
         env.log("SSH: ${endpoint.host} port ${endpoint.port}" + (parent?.let { " through ${it.endpoint.host}" } ?: "") + if (endpoint.legacyAlgorithms) ", legacy algorithms are allowed" else "")
         val c = endpoint.credentials
-        val user = c.username?.takeIf { it.isNotBlank() }
+        val user = c.username?.takeIf { it.isNotBlank() } ?: typedUser
             ?: env.prompter.askText(endpoint.host, "Login", false)?.takeIf { it.isNotBlank() }
             ?: throw PermanentError("no username")
-        if (c.privateKey != null) addKey(c)
+        typedUser = user
+        if (c.privateKey != null && jsch.identityNames.isEmpty()) addKey(c)
         jsch.instanceLogger = Steps()
         jsch.hostKeyRepository = Repository()
         val s = jsch.getSession(user, endpoint.host, endpoint.port)
@@ -52,7 +60,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
                 append(s, "cipher.$d", "aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"); append(s, "mac.$d", "hmac-sha1")
             }
         }
-        s.userInfo = Dialog(user, c.password)
+        s.userInfo = Dialog(user, typed ?: c.password)
         if (parent != null) s.setProxy(Jump(parent)) else s.setSocketFactory(Direct())
         s.setServerAliveInterval(30_000)
         s.setServerAliveCountMax(4)
@@ -131,14 +139,51 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         return Tunnel(ch, i, o)
     }
 
-    fun sftp(): SftpClient {
+    fun sftp(): SftpClient = sftp(true)
+    private fun sftp(again: Boolean): SftpClient {
+        env.log("SFTP: opening")
         val ch = open().openChannel("sftp") as ChannelSftp
-        ch.connect(20_000)
+        try { ch.connect(20_000) } catch (e: Exception) {
+            val raw = generateSequence<Throwable>(e) { it.cause }.mapNotNull { it.message }.toList()
+            val refused = raw.any { "failed to send channel request" in it }
+            var why = if (refused) -1 to "" else answer()
+            // If the program ends at once, JSch may write to the closed channel, and the server drops the whole connection, sometimes a moment later
+            if (!refused && again && !closed && !isConnected) {
+                env.log("SFTP: the connection was lost, logging in again")
+                dialer = newDialer() // each is good for one connection
+                if (runCatching { connect() }.isSuccess) { why = answer(); if (why == -1 to "") return sftp(false) }
+            }
+            val (code, said) = why
+            val m = when {
+                refused -> SFTP_REFUSED
+                raw.any { "too long" in it } || code <= 0 && said.isNotEmpty() -> SFTP_NOISE
+                code == 127 || code == 126 -> SFTP_MISSING
+                isConnected && (code >= 0 || raw.any { "inputstream is closed" in it }) -> SFTP_NOT_STARTED + if (code >= 0) "\nexit code $code" else ""
+                else -> raw.firstOrNull() ?: e.toString()
+            } + if (said.isEmpty()) "" else "\n$said"
+            env.log("SFTP: failed: ${m.replace('\n', ' ')}" + raw.firstOrNull()?.let { " ($it)" }.orEmpty())
+            throw if (isConnected) SftpUnavailable(m, e) else IOException(m, e)
+        }
+        env.log("SFTP: ready, protocol version ${ch.serverVersion}")
         return SftpClient(ch)
     }
 
+    fun scp(): RemoteFiles { open(); env.log("SCP: opening"); return ScpClient(this, env.log) }
+
+    /** Asks for SFTP once more and returns the exit code and what the server prints instead: JSch drops the channel before they arrive. */
+    private fun answer(): Pair<Int, String> = runCatching {
+        val ch = open().openChannel("subsystem") as ChannelSubsystem; val out = ByteArrayOutputStream()
+        try {
+            ch.setSubsystem("sftp"); ch.inputStream = null; ch.setOutputStream(out, true); ch.connect(5000)
+            val end = System.nanoTime() + 3_000_000_000L
+            while (!ch.isClosed && System.nanoTime() < end && !closed) Thread.sleep(25)
+        } finally { ch.disconnect() }
+        // Only readable text: a server may print anything here
+        ch.exitStatus to out.toString("UTF-8").replace(Regex("\u001B\\[[0-9;?]*[A-Za-z]"), "").filter { it == '\n' || !it.isISOControl() }.trim().take(300)
+    }.getOrDefault(-1 to "")
+
     override fun close() {
-        closed = true
+        closed = true; typed = null
         synchronized(closers) { closers.forEach { runCatching { it.close() } }; closers.clear() }
         dialer.close()
         session?.disconnect()
@@ -166,7 +211,10 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
     /** The steps of JSch worth reading; it does not log passwords, and unknown messages are dropped. */
     private inner class Steps : Logger {
         override fun isEnabled(level: Int) = level >= Logger.INFO
-        override fun log(level: Int, message: String) { if (level >= Logger.WARN || KEEP.any { message.startsWith(it) }) env.log(message.take(1000)) }
+        override fun log(level: Int, message: String) {
+            if (closed && message.startsWith("Caught an exception")) return // the socket was closed by us
+            if (level >= Logger.WARN || KEEP.any { message.startsWith(it) }) env.log(message.lineSequence().first().take(1000))
+        }
     }
 
     private inner class Repository : HostKeyRepository {
@@ -202,7 +250,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun promptPassword(message: String?): Boolean {
             env.log(if (forPassword != null) "using the saved password" else "asking for the password")
             answer = forPassword ?: env.prompter.askText("$user@${endpoint.host}", "Password", true)
-            forPassword = null
+            forPassword = null; typed = answer
             return answer != null
         }
         override fun promptYesNo(message: String?) = false
@@ -214,12 +262,16 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
             if (prompt.isNotEmpty()) env.log("the server asks to enter: ${prompt.joinToString { it.trim() }}")
             val title = "$user@${endpoint.host}"
             return Array(prompt.size) { i ->
-                env.prompter.askText(title, listOf(name, instr, prompt[i]).filterNot { it.isNullOrBlank() }.joinToString("\n"), !echo[i]) ?: return null
+                env.prompter.askText(title, listOf(name, instr, prompt[i]).filterNot { it.isNullOrBlank() }.joinToString("\n"), !echo[i])?.also { if (prompt.size == 1 && !echo[0] && prompt[0].contains("password", true)) typed = it } ?: return null
             }
         }
     }
 
-    private companion object {
-        val KEEP = listOf("Remote version string", "Local version string", "kex: ", "server proposal: ", "Authentications that can continue", "Next authentication method", "Authentication succeeded", "Disconnecting from", "Caught an exception")
+    companion object {
+        const val SFTP_REFUSED = "The server refused to open SFTP"
+        const val SFTP_MISSING = "There is no SFTP program on the server"
+        const val SFTP_NOT_STARTED = "The SFTP program did not start on the server"
+        const val SFTP_NOISE = "The server sent extra text instead of file data"
+        private val KEEP = listOf("Remote version string", "Local version string", "kex: ", "server proposal: ", "Authentications that can continue", "Next authentication method", "Authentication succeeded", "Disconnecting from", "Caught an exception")
     }
 }

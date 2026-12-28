@@ -46,6 +46,7 @@
     <string name="no_snippets">Noch keine Snippets</string>
     <string name="no_group">Keine Gruppe</string>
     <string name="group">Gruppe</string>
+    <string name="files_scp">Dateien (SCP)</string>
     <string name="files">Dateien (SFTP)</string>
     <string name="shortcut">Zum Startbildschirm hinzufügen</string>
     <string name="connection_gone">Diese Verbindung existiert nicht mehr</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">Noch leer. Nach dem Verbinden erscheinen hier die einzelnen Schritte. Das Protokoll enthält keine Passwörter oder Schlüssel und bleibt bis zum Beenden der App erhalten</string>
     <string name="copy_log">Protokoll kopieren</string>
     <string name="disconnect_sure">Die Sitzung wird beendet, darin gestartete Programme können anhalten</string>
+    <string name="disconnect_all_sure">Alle Sitzungen, Dateiübertragungen und Portweiterleitungen werden beendet, darin gestartete Programme können anhalten</string>
+    <string name="a11y_note">Kann den Bildschirm lesen: %1$s. Tap2Shell verbirgt seinen Inhalt davor</string>
+    <string name="dont_show">Nicht mehr anzeigen</string>
+    <string name="use_scp">Über SCP öffnen</string>
+    <string name="sftp_refused">SFTP ist auf dem Server ausgeschaltet. Die Zeile „Subsystem sftp“ in sshd_config schaltet es ein</string>
+    <string name="sftp_missing">Auf dem Server fehlt das SFTP-Programm. Es heißt meist sftp-server und gehört zu OpenSSH</string>
+    <string name="sftp_not_started">Das SFTP-Programm ist auf dem Server nicht gestartet</string>
+    <string name="sftp_noise">Der Server hat fremden Text statt Daten gesendet. Er kann aus .bashrc oder einer ähnlichen Datei stammen</string>
     <plurals name="active"><item quantity="one">%d aktive Verbindung</item><item quantity="other">%d aktive Verbindungen</item></plurals>
 </resources>

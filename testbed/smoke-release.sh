@@ -14,6 +14,7 @@ for m in re.finditer(r'<node [^>]*>',s):
 P
 ); [ -n "$c" ] && { $A shell input tap $c; return 0; }; sleep 0.5; done; echo "not on screen: $1"; grep -o 'text="[^"]\+"' "$X" | head; return 1; }
 $A uninstall $P >/dev/null 2>&1; $A install -g "$APK" >/dev/null || exit 1; $A logcat -c
+$A shell cmd locale set-app-locales $P --locales en >/dev/null 2>&1 # the labels below are English; the choice outlives an uninstall
 $A shell settings put global hide_error_dialogs 1
 # By default the app is hidden from accessibility services, and so from uiautomator. Check that first,
 # then turn the protection off in the settings (needs an emulator with adb root).

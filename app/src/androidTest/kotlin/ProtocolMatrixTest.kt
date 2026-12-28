@@ -48,13 +48,14 @@ class ProtocolMatrixTest {
     }
     @Test fun wrongPasswordEnds() { val a = Answers("wrong"); assertThrows(IOException::class.java) { SshLink(ep(servers.last(), c = Credentials(USER, "bad")), a.env).use { it.connect() } }; assertTrue(a.asked.isNotEmpty()) }
 
-    @Test fun sftp() = each("SFTP") { s ->
-        SshLink(ep(s), Answers().env).use { l -> l.connect(); l.sftp().use { f ->
-            val d = f.join(f.home(), "t2s тест"); f.list(f.home()).find { it.path == d }?.let(f::delete); f.mkdir(d)
+    @Test fun sftp() = each("SFTP") { s -> SshLink(ep(s), Answers().env).use { l -> l.connect(); l.sftp().use(::fileCheck) } }
+    @Test fun scp() = each("SCP") { s -> SshLink(ep(s), Answers().env).use { l -> l.connect(); l.scp().use(::fileCheck) } }
+    @Test fun scpDropbear() = each("SCP/Dropbear") { s -> SshLink(ep(s, 1, legacy = s.name in old + "jessie"), Answers().env).use { l -> l.connect(); l.scp().use(::fileCheck) } }
+    private fun fileCheck(f: RemoteFiles) {
+            val d = f.join(f.home(), "t2s тест ${android.os.Build.VERSION.SDK_INT}"); f.list(f.home()).find { it.path == d }?.let(f::delete); f.mkdir(d)
             val data = ByteArray(1_500_000) { (it * 7).toByte() }
-            f.upload(data.inputStream(), f.join(d, "a.bin")) { true }; val o = ByteArrayOutputStream(); f.download(f.join(d, "a.bin"), o) { true }
+            f.upload(data.inputStream(), f.join(d, "a.bin"), data.size.toLong()) { true }; val o = ByteArrayOutputStream(); f.download(f.join(d, "a.bin"), o) { true }
             assertArrayEquals(data, o.toByteArray()); assertEquals(1_500_000L, f.list(d).single().size); f.delete(f.list(f.home()).first { it.path == d })
-        } }
     }
     @Test fun forwardsAndJump() = each("Forwards") { s ->
         SshLink(ep(s), Answers().env).use { l ->

@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -24,25 +26,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.symo.tap2shell.transport.ssh.RemoteFile
-import com.symo.tap2shell.transport.ssh.SftpClient
+import com.symo.tap2shell.transport.ssh.RemoteFiles
 import kotlinx.coroutines.*
 import java.io.IOException
 
 private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); @Volatile var cancelled = false }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun SftpScreen(act: Actions, id: Long) {
+@Composable fun FilesScreen(act: Actions, id: Long, scp: Boolean) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
-    var live by remember { mutableStateOf<LiveSftp?>(null) }; var title by remember { mutableStateOf("") }; var dir by remember { mutableStateOf<String?>(null) }
+    var live by remember { mutableStateOf<LiveFiles?>(null) }; var title by remember { mutableStateOf("") }; var dir by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }; var busy by remember { mutableStateOf(true) }; var transfer by remember { mutableStateOf<Transfer?>(null) }
     var naming by remember { mutableStateOf<Pair<RemoteFile?, String>?>(null) }; var delete by remember { mutableStateOf<RemoteFile?>(null) }; var saving by remember { mutableStateOf<RemoteFile?>(null) }
-    fun work(f: suspend (SftpClient) -> Unit) { val c = live?.client ?: return; scope.launch { busy = true; try { f(c) } catch (e: CancellationException) { throw e } catch (e: Exception) { act.toast(localized(e.message ?: e.toString())) } finally { busy = false } } }
-    suspend fun show(c: SftpClient, path: String) { val (d, l) = withContext(Dispatchers.IO) { val r = c.resolve(path); r to c.list(r) }; dir = d; files = l }
+    var conn by remember { mutableStateOf<com.symo.tap2shell.data.Connection?>(null) }; var failed by remember { mutableStateOf<String?>(null) }
+    fun work(f: suspend (RemoteFiles) -> Unit) { val c = live?.client ?: return; scope.launch { busy = true; try { f(c) } catch (e: CancellationException) { throw e } catch (e: Exception) { act.toast(localized(e.message ?: e.toString())) } finally { busy = false } } }
+    suspend fun show(c: RemoteFiles, path: String) { val (d, l) = withContext(Dispatchers.IO) { val r = c.resolve(path); r to c.list(r) }; dir = d; files = l }
     LaunchedEffect(id) {
-        try { val c = app.dao.connection(id)!!; title = c.title; val s = app.sessions.openSftp(c); live = s; show(s.client!!, s.client!!.home()) }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { act.toast(localized(e.message ?: e.toString())); act.nav.popBackStack() } finally { busy = false }
+        try { val c = app.dao.connection(id)!!; title = c.title; conn = c; val s = app.sessions.openFiles(c, scp); live = s; if (s.client == null) failed = localized(s.refusal.orEmpty()) else show(s.client!!, withContext(Dispatchers.IO) { s.client!!.home() }) }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { failed = localized(e.message ?: e.toString()) } finally { busy = false }
     }
-    DisposableEffect(id) { onDispose { transfer?.cancelled = true; (live?.let(::listOf) ?: app.sessions.files.value.filter { it.connection.id == id && it.client == null }).forEach(app.sessions::closeSftp) } }
+    DisposableEffect(id) { onDispose { transfer?.cancelled = true; (live?.let(::listOf) ?: app.sessions.files.value.filter { it.connection.id == id && it.client == null }).forEach(app.sessions::closeFiles) } }
     val up = { dir?.takeIf { it != "/" }?.let { d -> work { show(it, d.substringBeforeLast('/').ifEmpty { "/" }) } } ?: act.nav.popBackStack(); Unit }
     BackHandler(transfer == null && dir != null && dir != "/") { up() }
 
@@ -52,7 +55,8 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
             try { withContext(Dispatchers.IO) {
                 // Never overwrite an existing file silently.
                 if (c.exists(target)) throw IOException(ctx.getString(R.string.file_exists, name))
-                ctx.contentResolver.openInputStream(u)!!.use { i -> c.upload(i, target) { t.bytes = it; !t.cancelled } }
+                // The size is -1 if the other app streams the file
+                ctx.contentResolver.openFileDescriptor(u, "r")!!.use { p -> java.io.FileInputStream(p.fileDescriptor).use { i -> c.upload(i, target, p.statSize) { t.bytes = it; !t.cancelled } } }
             } } finally { transfer = null }
             if (t.cancelled) break
         }
@@ -83,6 +87,14 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
             }
         }
     } }
+    // Closed only by the user: there may be a long explanation from the server
+    failed?.let { m -> val leave = { failed = null; act.nav.popBackStack(); Unit }; val open = live
+        AlertDialog(leave, title = { ScreenGuard.ForThisWindow(); Text(stringResource(if (scp) R.string.files_scp else R.string.files)) }, text = { Column {
+            Text(m, Modifier.weight(1f, false).verticalScroll(rememberScrollState()))
+            if (open?.refusal != null) TextButton({ failed = null; scope.launch { busy = true
+                try { val s = withContext(Dispatchers.IO) { open.link!!.scp() }; open.client = s; show(s, withContext(Dispatchers.IO) { s.home() }) } catch (e: CancellationException) { throw e } catch (e: Exception) { open.refusal = null; failed = localized(e.message ?: e.toString()) } finally { busy = false } } }) { Text(stringResource(R.string.use_scp)) }
+            conn?.let { TextButton({ failed = null; act.nav.popBackStack(); act.log(it) }) { Text(stringResource(R.string.conn_log)) } }
+        } }, confirmButton = { TextButton(leave) { Text(stringResource(R.string.ok)) } }) }
     naming?.let { (f, n) -> val ok = n.isNotBlank() && '/' !in n && n != "." && n != ".."
         AlertDialog({ naming = null }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(if (f == null) R.string.new_folder else R.string.rename)) }, text = { Field(n, { naming = f to it }, stringResource(R.string.name)) },
             confirmButton = { TextButton({ naming = null; val d = dir!!; work { c -> withContext(Dispatchers.IO) { if (f == null) c.mkdir(c.join(d, n)) else { if (c.exists(c.join(d, n))) throw IOException(ctx.getString(R.string.file_exists, n)); c.rename(f.path, c.join(d, n)) } }; show(c, d) } }, enabled = ok) { Text(stringResource(R.string.ok)) } }) }

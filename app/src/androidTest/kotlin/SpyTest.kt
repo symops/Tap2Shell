@@ -42,6 +42,15 @@ class SpyTest {
         if (Build.VERSION.SDK_INT >= 30) spy("SHOT").let { l -> assertTrue("screenshot: $l", l.isNotEmpty() && l.none { it.startsWith("SHOT lit=") && it != "SHOT lit=0" }) }
     }
 
+    /** With the content hidden the service is only mentioned, and "do not show again" does not make it trusted. */
+    @Test fun hiddenModeOnlyMentions() {
+        fun restart() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        onMain { ServiceWatch.told.clear(); app.settings.update { Prefs(terminalTheme = "light", topBar = true) } } // other tests may have shown it already
+        waitFor("the note") { "T2S Spy" in ServiceWatch.note.orEmpty() }; Thread.sleep(700); val tree = spy("TREE"); assertTrue("the note is hidden from the service: $tree", tree.isNotEmpty() && tree.all { it.removePrefix("TREE").isBlank() })
+        waitFor("the note goes away by itself", 30_000) { ServiceWatch.note == null }; restart(); Thread.sleep(4000); assertNull("once per start", ServiceWatch.note)
+        onMain { app.settings.update { it.copy(knownServices = setOf(service), hideFromAccessibility = false) } }
+        assertNotNull("the full warning must still appear", d.wait(Until.findObject(By.text(s(R.string.a11y_found))), 10_000)); assertTrue(app.settings.prefs.value.trustedServices.isEmpty())
+    }
     @Test fun warnsHidesAndTrusts() {
         assertNotNull("no warning", d.wait(Until.findObject(By.text(s(R.string.a11y_found))), 10_000)); assertNotNull(d.findObject(By.text("T2S Spy")))
         d.findObject(By.text(s(R.string.later))).click(); d.openLocalShell()

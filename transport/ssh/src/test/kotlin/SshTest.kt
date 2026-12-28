@@ -115,17 +115,64 @@ class SshTest {
                 check(Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", c))).apply { connect(addr, 5000) })
         }
     }
-    @Test fun sftp() = linked { l ->
-        l.sftp().use { f ->
-            val d = "$dir/s [a]*?"; f.mkdir(d)
-            val data = ByteArray(3_000_000) { (it * 31).toByte() }
-            f.upload(data.inputStream(), f.join(d, "файл*.bin")) { true }
-            f.upload("x".byteInputStream(), f.join(d, "файл2.bin")) { true }
-            assertEquals(listOf("файл*.bin", "файл2.bin"), f.list(d).map { it.name })
-            val o = ByteArrayOutputStream(); f.download(f.join(d, "файл*.bin"), o) { true }; assertArrayEquals(data, o.toByteArray())
-            f.rename(f.join(d, "файл2.bin"), f.join(d, "b")); f.delete(f.list(d).first { it.name == "файл*.bin" })
-            assertEquals(listOf("b"), f.list(d).map { it.name })
-            f.delete(f.list(dir.path).first { it.path == d }); assertFalse(f.exists(d))
+    private var last = 0
+    /** A connection to a server with other settings. */
+    private fun <T> other(setting: String?, f: (SshLink, List<String>) -> T): T {
+        val p = freePort(); last = p; val c = File(dir, "cfg$p"); val lines = File(dir, "cfg").readLines().filterNot { it.startsWith("Port ") || it.startsWith("Subsystem") }
+        c.writeText((lines + "Port $p" + listOfNotNull(setting)).joinToString("\n") + "\n")
+        val d = ProcessBuilder("/usr/sbin/sshd", "-D", "-e", "-f", c.path).redirectErrorStream(true).redirectOutput(File(dir, "log$p")).start()
+        try {
+            for (i in 1..50) { if (runCatching { Socket("127.0.0.1", p).close() }.isSuccess) break; Thread.sleep(100) }
+            val s = Store(); val log = java.util.Collections.synchronizedList(ArrayList<String>())
+            return SshLink(Endpoint("127.0.0.1", p, Credentials(user, privateKey = key.privateKey)), TransportEnv(s, s, { log += it })).use { it.connect(); f(it, log) }
+        } finally { d.destroy() }
+    }
+    /** Without scp on the server the contents go through cat. */
+    @Test fun scpWithoutScp() {
+        val bin = File(dir, "bin").apply { mkdir() }; for (x in listOf("ls", "cat", "env", "mkdir", "rm", "mv")) Files.createSymbolicLink(File(bin, x).toPath(), File("/usr/bin/$x").toPath())
+        other("SetEnv PATH=$bin") { l, log -> assertEquals("", l.exec("command -v scp", 5000)); l.scp().use(::fileCheck); assertEquals(1, log.count { "using cat" in it }) }
+    }
+    /** Each way SFTP can fail must be told apart, both in the error and in the log. */
+    @Test fun sftpFailuresAreExplained() {
+        fun failure(subsystem: String?): Pair<String, String> = other(subsystem?.let { "Subsystem sftp $it" }) { l, log ->
+            val e = try { l.sftp(); throw AssertionError("SFTP opened") } catch (e: SftpUnavailable) { e } catch (e: IOException) { throw AssertionError((File(dir, "log$last").readLines().takeLast(8) + log.takeLast(8)).joinToString("\n") + e.stackTraceToString()) }; assertTrue("the connection is left for SCP", l.scp().list(dir.path).isNotEmpty())
+            l.close(); Thread.sleep(300); println("$subsystem -> $e / ${e.cause}\n  " + log.takeLast(4).joinToString("\n  ")); e.message!! to log.joinToString("\n")
         }
+        val off = failure(null); assertTrue(off.first, off.first.startsWith(SshLink.SFTP_REFUSED))
+        var again = 0; repeat(12) { val gone = failure("/no/such/sftp-server"); assertTrue(gone.first, gone.first.startsWith(SshLink.SFTP_MISSING)); if ("logging in again" in gone.second) again++ }; println("logged in again: $again of 12")
+        val quiet = failure("/bin/false"); assertTrue(quiet.first, quiet.first.startsWith(SshLink.SFTP_NOT_STARTED) && "exit code 1" in quiet.first)
+        val noise = failure("/bin/echo Welcome to the server"); assertTrue(noise.first, noise.first.startsWith(SshLink.SFTP_NOISE) && "Welcome to the server" in noise.first)
+        for ((m, log) in listOf(off, quiet, noise)) { assertTrue(log, "SFTP: failed: ${m.lines()[0]}" in log); assertFalse(log, "Caught an exception" in log) }
+    }
+    @Test fun sftp() = linked { l -> l.sftp().use(::fileCheck) }
+    @Test fun scp() = linked { l -> l.scp().use(::fileCheck) }
+    private fun fileCheck(f: RemoteFiles) {
+        val d = "$dir/s [a]*?"; f.mkdir(d); assertTrue(f.home(), f.home().startsWith("/"))
+        val data = ByteArray(3_000_000) { (it * 31).toByte() }
+        f.upload(data.inputStream(), f.join(d, "файл*.bin"), data.size.toLong()) { true }
+        for ((n, size) in listOf("файл2.bin" to 1L, "size unknown" to -1L)) f.upload("x".byteInputStream(), f.join(d, n), size) { true }
+        f.upload("".byteInputStream(), f.join(d, "empty"), 0) { true }
+        val odd = listOf("it's; \$(touch x) `id` \"q\"", " lead", "trail ", "back\\slash", "a -> b", "-rf", "tab\there", "new\nline")
+        for (n in odd) f.upload("y".byteInputStream(), f.join(d, n), 1) { true }
+        val l = f.list(d); assertEquals((odd + listOf("файл*.bin", "файл2.bin", "size unknown", "empty")).sorted(), l.map { it.name }.sorted())
+        assertEquals(3_000_000L, l.first { it.name == "файл*.bin" }.size); assertTrue(l.all { !it.isDir && Math.abs(it.mtime - System.currentTimeMillis()) < 120_000 })
+        for (n in listOf("файл*.bin" to data, odd[0] to "y".toByteArray(), "empty" to ByteArray(0))) { val o = ByteArrayOutputStream(); f.download(f.join(d, n.first), o) { true }; assertArrayEquals(n.second, o.toByteArray()) }
+        for (n in odd) { val x = l.first { it.name == n }; f.rename(x.path, f.join(d, "moved")); assertTrue(f.exists(f.join(d, "moved"))); f.delete(f.list(d).first { it.name == "moved" }); assertFalse(f.exists(x.path)) }
+        // A link to a directory opens like a directory, and deleting it keeps what it points to
+        f.mkdir(f.join(d, "real")); f.upload("z".byteInputStream(), f.join(d, "real/z"), 1) { true }
+        Files.createSymbolicLink(File(d, "link").toPath(), File(d, "real").toPath()); Files.createSymbolicLink(File(d, "dead").toPath(), File("/no/such").toPath())
+        val links = f.list(d); assertEquals(setOf("real", "link"), links.filter { it.isDir }.map { it.name }.toSet()); assertTrue(links.first { it.name == "dead" }.isLink); assertTrue(f.exists(f.join(d, "dead")))
+        assertEquals(listOf("z"), f.list(f.join(d, "link")).map { it.name }); f.delete(links.first { it.name == "link" }); assertTrue(File(d, "real/z").exists())
+        var seen = 0L; f.download(f.join(d, "файл*.bin"), ByteArrayOutputStream()) { seen = it; it < 500_000 }; assertTrue("$seen", seen in 500_000..2_000_000)
+        for (bad in listOf<() -> Unit>({ f.list("/no/such") }, { f.download("/no/such", ByteArrayOutputStream()) { true } }, { f.upload("x".byteInputStream(), "/no/such/x", 1) { true } }, { f.mkdir(d) }, { f.resolve("/no/such") }))
+            println("error: " + assertThrows(Exception::class.java) { bad() }.message)
+        assertEquals("still usable after errors", d, f.resolve(d)); f.delete(f.list(dir.path).first { it.path == d }); assertFalse(f.exists(d))
+    }
+    @Test fun otherListings() {
+        fun p(s: String, g: Boolean = false) = ListParser.parse(String(s.toByteArray(), Charsets.ISO_8859_1), g)
+        val busybox = p("total 8\ndrwxr-xr-x    2 0        0             4096 Jan  5  2020 Мои файлы\n-rw-r--r--    1 1000     1000            7 Dec 24 13:05 a -> b\nlrwxrwxrwx    1 0        0                7 Dec 24 13:05 sh -> busybox\ncrw-rw-rw-    1 0        0           1,   3 Dec 24 13:05 null\n")
+        assertEquals(listOf("Мои файлы", "a -> b", "sh", "null"), busybox.map { it.name }); assertEquals(listOf(true, false, false, false), busybox.map { it.isDir }); assertEquals(7L, busybox[1].size); assertTrue(busybox[2].isLink); assertTrue(busybox.all { it.mtime in 1..System.currentTimeMillis() + 3 * 86_400_000L })
+        assertEquals("x y" to 12L, p("-rw-rw---- 1 0 1015 12 2024-02-03 04:05 x y\n").single().let { it.name to it.size })
+        assertEquals("файл 1", p("-rw-r--r--+ 1 0 0 5 1700000000 \\321\\204\\320\\260\\320\\271\\320\\273\\ 1\n", true).single().name)
     }
 }

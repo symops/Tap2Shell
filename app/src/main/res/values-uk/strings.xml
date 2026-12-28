@@ -46,6 +46,7 @@
     <string name="no_snippets">Сніпетів поки немає</string>
     <string name="no_group">Без групи</string>
     <string name="group">Група</string>
+    <string name="files_scp">Файли (SCP)</string>
     <string name="files">Файли (SFTP)</string>
     <string name="shortcut">Ярлик на головний екран</string>
     <string name="connection_gone">Цього підключення більше немає</string>
@@ -205,5 +206,13 @@
     <string name="log_empty">Поки що порожньо. Підключіться, і тут з’являться всі кроки. Паролів і ключів у журналі немає, зберігається він до закриття програми</string>
     <string name="copy_log">Скопіювати журнал</string>
     <string name="disconnect_sure">Сеанс завершиться, запущені в ньому програми можуть зупинитися</string>
+    <string name="disconnect_all_sure">Завершаться всі сеанси, передачі файлів і прокидання портів, запущені в них програми можуть зупинитися</string>
+    <string name="a11y_note">Може читати екран: %1$s. Вміст Tap2Shell при цьому приховано</string>
+    <string name="dont_show">Більше не показувати</string>
+    <string name="use_scp">Відкрити через SCP</string>
+    <string name="sftp_refused">SFTP на сервері вимкнено. Його вмикає рядок «Subsystem sftp» у sshd_config</string>
+    <string name="sftp_missing">На сервері немає програми SFTP. Зазвичай вона називається sftp-server і входить до складу OpenSSH</string>
+    <string name="sftp_not_started">Програма SFTP на сервері не запустилася</string>
+    <string name="sftp_noise">Сервер надіслав сторонній текст замість даних. Можливо, його виводить .bashrc або схожий файл</string>
     <plurals name="active"><item quantity="one">%d активне підключення</item><item quantity="few">%d активні підключення</item><item quantity="many">%d активних підключень</item><item quantity="other">%d активного підключення</item></plurals>
 </resources>

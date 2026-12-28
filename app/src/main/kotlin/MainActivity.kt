@@ -41,9 +41,11 @@ class MainActivity : FragmentActivity() {
         /** Id of the connection that the widget or a shortcut asks to open. */
         val pending = MutableStateFlow<Long?>(null)
         @Volatile var visible = false
+        const val DISCONNECT_ALL = "com.symo.tap2shell.DISCONNECT_ALL"
     }
     val files = Files(this) // file pickers must be registered before onStart
     val quick = MutableStateFlow<QuickConnect.Target?>(null)
+    val disconnectAll = MutableStateFlow(false)
     private var asked: CompletableDeferred<Unit>? = null
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked?.complete(Unit) }
 
@@ -61,7 +63,11 @@ class MainActivity : FragmentActivity() {
         setContent { Root(this) }
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
-    private fun handle(i: Intent) { if (i.action == Intent.ACTION_VIEW) quick.value = i.dataString?.let(QuickConnect::parse) }
+    private fun handle(i: Intent) {
+        if (i.action == Intent.ACTION_VIEW) quick.value = i.dataString?.let(QuickConnect::parse)
+        // Reopening from Recents repeats the last intent, but not the wish to disconnect
+        if (i.action == DISCONNECT_ALL && i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) disconnectAll.value = app.sessions.activeCount > 0
+    }
     private var away = false
     override fun onResume() { super.onResume(); away = false; ScreenGuard.apply(this, app.settings.prefs.value, away) }
     override fun onPause() { away = true; ScreenGuard.apply(this, app.settings.prefs.value, away); super.onPause() }
@@ -95,7 +101,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
     fun show(s: LiveSession) { nav.navigate("term/${s.id}") { popUpTo("home"); launchSingleTop = true } }
     fun log(c: Connection) = nav.navigate("log/" + Uri.encode(app.logs.key(c)))
     fun forward(f: com.symo.tap2shell.data.PortForward) = run { a.ensurePermissions(true); app.sessions.startForward(f) }
-    fun sftp(c: Connection) = run { a.ensurePermissions(true); nav.navigate("sftp/${c.id}") }
+    fun files(c: Connection, scp: Boolean) = run { a.ensurePermissions(true); nav.navigate("files/${c.id}/$scp") }
 }
 
 @Composable fun Root(a: MainActivity) {
@@ -132,16 +138,18 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
             composable("snippet/{id}") { SnippetEditor(act, it.arguments!!.getString("id")!!.toLong()) }
             composable("forward/{id}") { ForwardEditor(act, it.arguments!!.getString("id")!!.toLong()) }
             composable("term/{id}") { TerminalScreen(act, it.arguments!!.getString("id")!!.toLong()) }
-            composable("sftp/{id}") { SftpScreen(act, it.arguments!!.getString("id")!!.toLong()) }
+            composable("files/{id}/{scp}") { FilesScreen(act, it.arguments!!.getString("id")!!.toLong(), it.arguments!!.getString("scp") == "true") }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) { Snackbar(it, actionOnNewLine = it.visuals.message.length > 40) }
     }
     // Any web page can send an ssh:// link, so connect only after confirmation.
     val quick by a.quick.collectAsStateWithLifecycle()
     quick?.let { q -> Ask(stringResource(R.string.connect_to), "${q.connection.type} ${q.user?.let { "$it@" }.orEmpty()}${q.connection.host}:${q.connection.port}", stringResource(R.string.connect),
         { a.quick.value = null }) { a.quick.value = null; act.open(q.connection, q.user) } }
+    val stop by a.disconnectAll.collectAsStateWithLifecycle()
+    if (stop) Ask(stringResource(R.string.disconnect_all), stringResource(R.string.disconnect_all_sure), stringResource(R.string.disconnect_all), { a.disconnectAll.value = false }) { a.disconnectAll.value = false; app.sessions.closeAll() }
     ImportDialog(a)
-    ServiceWatch.Warning()
+    ServiceWatch.Warning(snack)
     val prompts by app.prompts.queue.collectAsStateWithLifecycle()
     prompts.firstOrNull()?.let { key(it) { PromptDialog(it) } }
 }
