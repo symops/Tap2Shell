@@ -11,11 +11,13 @@ Author: Symo.
 - Port forwarding: local, remote, SOCKS. File transfer over SFTP.
 - Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
 - SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell: use Mosh or `tmux` to keep programs running.
+- Connection log: addresses, server version, host key, algorithms, login methods and errors, without passwords and keys. Open it from the ⋮ menu of a connection or of the terminal.
 - Search in the terminal history.
 - Customizable key panel: choose the keys and their order, add your own characters and commands.
 - Export and import through a password-encrypted file.
 - Secrets are encrypted with a key from the Android Keystore. The app can be locked with a PIN or the device lock.
 - Screenshots and screen recording are blocked (on by default).
+- The preview in the list of recent apps is hidden (on by default), even if screenshots are allowed.
 - All content is hidden from accessibility services (on by default). Turn this off to use TalkBack.
 - Terminal text is not exposed to accessibility services by default. The "Read terminal aloud" switch enables it for TalkBack.
 - A warning about enabled services that can read the screen (on by default). It appears when full hiding is off. Trusted services are remembered.

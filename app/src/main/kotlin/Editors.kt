@@ -3,6 +3,7 @@ package com.symo.tap2shell
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -30,16 +31,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Page(act: Actions, title: String, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = Scaffold(topBar = {
+@Composable fun Page(act: Actions, title: String, actions: @Composable RowScope.() -> Unit = {}, scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) = Scaffold(topBar = {
     TopAppBar({ Text(title, maxLines = 1) }, navigationIcon = { IconButton({ act.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } }, actions = actions)
-}) { p -> Column(Modifier.padding(p).consumeWindowInsets(p).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp), content = content) }
+}) { p -> Column(Modifier.padding(p).consumeWindowInsets(p).imePadding().fillMaxSize().verticalScroll(scroll).padding(16.dp), Arrangement.spacedBy(12.dp), content = content) }
 
 @Composable private fun Editor(act: Actions, isNew: Boolean, title: Int, valid: Boolean, onDelete: suspend () -> Unit, onSave: suspend () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var ask by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
     Page(act, stringResource(title), {
         if (!isNew) IconButton({ ask = true }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
         IconButton({ busy = true; act.run { try { onSave(); act.nav.popBackStack() } finally { busy = false } } }, enabled = valid && !busy) { Icon(Icons.Default.Check, stringResource(R.string.save)) }
-    }, content)
+    }, content = content)
     if (ask) Ask(stringResource(title), stringResource(R.string.delete_sure), stringResource(R.string.delete), { ask = false }) { ask = false; act.run { onDelete(); act.nav.popBackStack() } }
 }
 
@@ -74,7 +75,7 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
     Editor(act, id == 0L, R.string.connection, !net || (v.host.isNotBlank() && ' ' !in v.host.trim() && validPort(port)), {
         val users = app.dao.routedThrough(id); if (users.isNotEmpty()) error(ctx.getString(R.string.used_as_jump, users.joinToString { it.title }))
         app.dao.delete(v); ConnectionsWidget.refresh(ctx)
-    }, { app.dao.save(v.copy(host = v.host.trim(), port = if (net) port.toInt() else 0, viaId = v.viaId.takeIf { ssh })); ConnectionsWidget.refresh(ctx) }) {
+    }, { app.dao.save(v.copy(name = v.name.ifBlank { if (net) "" else app.getString(R.string.local_shell) }, host = v.host.trim(), port = if (net) port.toInt() else 0, viaId = v.viaId.takeIf { ssh })); ConnectionsWidget.refresh(ctx) }) {
         Field(v.name, { c = v.copy(name = it) }, stringResource(R.string.name))
         Pick(stringResource(R.string.type), Protocol.entries.map { it to if (it == Protocol.LOCAL) stringResource(R.string.local_shell) else it.name }, v.type) { t ->
             if (port == v.type.defaultPort.toString() || !validPort(port)) port = t.defaultPort.toString(); c = v.copy(type = t) }

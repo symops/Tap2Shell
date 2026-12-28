@@ -18,7 +18,7 @@ class DialException(message: String, cause: Throwable? = null) : IOException(mes
  * Opens a TCP connection to a host with several addresses (a simplified RFC 8305, "Happy Eyeballs"):
  * IPv6 goes first, the next address is tried in parallel after a short delay or at once after a failure, the first to answer wins.
  */
-class Dialer(private val host: String, private val port: Int, private val family: IpFamily = IpFamily.AUTO,
+class Dialer(private val host: String, private val port: Int, private val family: IpFamily = IpFamily.AUTO, private val log: (String) -> Unit = {},
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }) : Closeable {
     private class Result(val address: InetAddress, val socket: Socket, val error: Throwable?)
     private val open = HashSet<Socket>()
@@ -26,7 +26,9 @@ class Dialer(private val host: String, private val port: Int, private val family
     private var closed = false
 
     fun connect(timeoutMs: Int = 20_000): Socket {
-        val list = order(resolve(host), family)
+        val all = try { resolve(host) } catch (e: Exception) { log("cannot resolve $host: ${e.message ?: e}"); throw e }
+        val list = order(all, family)
+        log("$host: ${all.joinToString { it.hostAddress.orEmpty() }}" + if (list.toSet() == all.toSet()) "" else "; will use: ${list.joinToString { it.hostAddress.orEmpty() }.ifEmpty { "none" }} (IP version: $family)")
         if (list.isEmpty()) throw DialException(if (family == IpFamily.V6) NO_V6 else NO_V4)
         val end = System.nanoTime() + timeoutMs * 1_000_000L; val results = LinkedBlockingQueue<Result>(); val errors = LinkedHashMap<InetAddress, Throwable>()
         var started = 0; var winner: Socket? = null
@@ -34,11 +36,11 @@ class Dialer(private val host: String, private val port: Int, private val family
             while (true) {
                 if (synchronized(open) { closed }) throw IOException("closed")
                 val left = (end - System.nanoTime()) / 1_000_000
-                if (left <= 0) { list.take(started).forEach { errors.getOrPut(it) { SocketTimeoutException("timed out") } }; throw failure(errors) }
+                if (left <= 0) { list.take(started).forEach { errors.getOrPut(it) { log("${it.hostAddress} port $port: no answer"); SocketTimeoutException("timed out") } }; throw failure(errors) }
                 if (started < list.size) start(list[started++], left.toInt(), results) else if (errors.size == list.size) throw failure(errors)
                 val r = results.poll(if (started < list.size) minOf(STAGGER_MS, left) else left, TimeUnit.MILLISECONDS) ?: continue
-                if (r.error != null) { errors[r.address] = r.error; continue }
-                winner = r.socket; return r.socket
+                if (r.error != null) { log("${r.address.hostAddress} port $port: ${r.error.message ?: r.error}"); errors[r.address] = r.error; continue }
+                log("connected to ${r.address.hostAddress} port $port"); winner = r.socket; return r.socket
             }
         } finally {
             // Attempts that lost the race must not leave connections behind, even if they succeed later.
@@ -48,7 +50,7 @@ class Dialer(private val host: String, private val port: Int, private val family
     }
 
     private fun start(a: InetAddress, timeoutMs: Int, results: LinkedBlockingQueue<Result>) {
-        val s = Socket(); synchronized(open) { open.add(s) }
+        log("trying ${a.hostAddress} port $port"); val s = Socket(); synchronized(open) { open.add(s) }
         Thread({
             val e = runCatching { s.connect(InetSocketAddress(a, port), timeoutMs) }.exceptionOrNull()
             if (e != null || synchronized(open) { done }) runCatching { s.close() }

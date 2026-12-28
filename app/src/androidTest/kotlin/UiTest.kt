@@ -45,12 +45,12 @@ class UiTest {
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); assertNotNull("the app did not appear", d.wait(Until.findObject(By.pkg(pkg)), 60_000))
         find(By.text("Tap2Shell"))
     }
-    private fun openLocal() { find(By.desc(s(R.string.local_shell))).click(); waitFor("shell") { app.sessions.terminals.value.isNotEmpty() && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") } }
+    private fun openLocal() { d.openLocalShell(); waitFor("shell") { app.sessions.terminals.value.isNotEmpty() && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") } }
 
     @Test fun createConnectionByHandAndLogIn() {
         find(By.desc(s(R.string.add))).click()
         field(R.string.name, "bench"); field(R.string.address, HOST); field(R.string.port, "${servers.last().base}")
-        find(By.desc(s(R.string.save))).click(); find(By.desc(s(R.string.local_shell))); d.wait(Until.gone(By.desc(s(R.string.save))), 5000); find(By.text("bench")).click()
+        find(By.desc(s(R.string.save))).click(); find(By.desc(s(R.string.settings))); d.wait(Until.gone(By.desc(s(R.string.save))), 5000); find(By.text("bench")).click()
         field(R.string.username, USER); tap(R.string.ok)
         find(By.text(s(R.string.new_host))); tap(R.string.trust)
         find(By.text("$USER@$HOST")); field(R.string.password, PASS); tap(R.string.ok)
@@ -78,7 +78,7 @@ class UiTest {
             assertEquals(State.CONNECTED, first.state.value); assertTrue("output kept", screen(first).contains("one-2"))
         } finally { d.setOrientationNatural() }
         waitFor("width restored") { onMain { first.terminal.emulator!!.mColumns } == cols }; d.unfreezeRotation()
-        find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.local_shell))).click()
+        find(By.desc(s(R.string.back))).click(); d.openLocalShell()
         waitFor("second session") { app.sessions.terminals.value.size == 2 && live !== first && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") }
         type("echo [\$X]\r"); waitFor("second is independent") { screen().contains("\n[]") }
         onMain { first.terminal.write("echo [\$X]\r") }; waitFor("first is alive") { screen(first).contains("\n[first]") }; assertFalse(screen().contains("[first]"))
@@ -92,7 +92,7 @@ class UiTest {
         fun flipped(k: String) = java.util.Base64.getDecoder().decode(k).let { it[it.size - 1] = (it.last() + 1).toByte(); java.util.Base64.getEncoder().encodeToString(it) }
         for (broken in listOf(false, true)) { // a substituted key and an unreadable record
         good.forEach { app.dao.save(it.copy(keyBase64 = if (broken) "AAAA" else flipped(it.keyBase64), fingerprint = "SHA256:old")) }
-        onMain { app.sessions.closeAll() }; find(By.desc(s(R.string.local_shell))); connect()
+        onMain { app.sessions.closeAll() }; find(By.desc(s(R.string.settings))); connect()
         find(By.text(s(R.string.key_changed))); assertNull("no password prompt expected", d.findObject(By.text(s(R.string.password)))); tap(R.string.cancel)
         waitFor("refusal") { live.state.value == State.CLOSED }; assertEquals("SHA256:old", runBlocking { app.dao.hosts().first() }.first().fingerprint)
         }
@@ -250,18 +250,18 @@ class UiTest {
         onMain { app.settings.update { it.copy(extraKeys = false) } }; d.pressKeyCode(KeyEvent.KEYCODE_U, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON); assertFalse(imeShown())
         // After a drop the button does not fade
         exitToMenu(); onMain { app.settings.update { it.copy(reconnect = false) } }; openSsh(); type("kill -9 \$PPID\r"); waitFor("closed") { live.state.value == State.CLOSED }; Thread.sleep(4000); val old = live; find(menu).click(); find(By.text(s(R.string.reconnect))).click(); waitFor("new session") { app.sessions.terminals.value.lastOrNull()?.let { it !== old && it.state.value == State.CONNECTED } == true }
-        d.pressBack(); find(By.desc(s(R.string.local_shell))); assertEquals("Back must not end the session", State.CONNECTED, live.state.value)
+        d.pressBack(); find(By.desc(s(R.string.settings))); assertEquals("Back must not end the session", State.CONNECTED, live.state.value)
     }
 
     /** The menu is on screen, and the finished session stays in the list. */
-    private fun exitToMenu(how: String = "exit\r") { val l = live; type(how); waitFor("closed") { l.state.value == State.CLOSED }; find(By.desc(s(R.string.local_shell))); assertTrue(l in app.sessions.terminals.value); Thread.sleep(500); assertFalse(d.hasObject(By.clazz("com.termux.view.TerminalView"))) }
+    private fun exitToMenu(how: String = "exit\r") { val l = live; type(how); waitFor("closed") { l.state.value == State.CLOSED }; find(By.desc(s(R.string.settings))); assertTrue(l in app.sessions.terminals.value); Thread.sleep(500); assertFalse(d.hasObject(By.clazz("com.termux.view.TerminalView"))) }
 
     @Test fun normalExitReturnsToMenu() {
-        openLocal(); val other = live; d.pressBack(); find(By.desc(s(R.string.local_shell))); openLocal()
+        openLocal(); val other = live; d.pressBack(); find(By.desc(s(R.string.settings))); openLocal()
         find(By.pkg(pkg).desc(s(R.string.keyboard))).click(); waitFor("keyboard") { imeShown() }; Thread.sleep(3000)
         exitToMenu("exit 3\r"); assertFalse("the keyboard is still open", shell("dumpsys input_method").contains("mInputShown=true")); assertEquals("the other session is untouched", State.CONNECTED, other.state.value)
         // The finished session can be opened from the list and does not return to the menu again
-        val done = live; find(By.text(s(R.string.closed))).click(); waitFor("reopened") { done.view != null }; Thread.sleep(1500); assertTrue(done.view != null && screen().contains(app.getString(R.string.session_exit, 3))); d.pressBack(); find(By.desc(s(R.string.local_shell)))
+        val done = live; find(By.text(s(R.string.closed))).click(); waitFor("reopened") { done.view != null }; Thread.sleep(1500); assertTrue(done.view != null && screen().contains(app.getString(R.string.session_exit, 3))); d.pressBack(); find(By.desc(s(R.string.settings)))
         // No duplicates: a new session replaces the finished one, and of several finished ones the latest stays
         openLocal(); val third = live; assertEquals(listOf(other, third), app.sessions.terminals.value); Thread.sleep(500); exitToMenu(); onMain { other.terminal.write("exit\r") }
         waitFor("one finished session") { app.sessions.terminals.value == listOf(other) && other.state.value == State.CLOSED }; assertEquals(1, d.findObjects(By.text(s(R.string.closed))).size)
@@ -272,11 +272,36 @@ class UiTest {
     @Test fun hidingSwitchIsAboveScreenshots() {
         find(By.desc(s(R.string.settings))).click(); assertTrue(find(By.text(s(R.string.hide_a11y))).visibleBounds.bottom <= find(By.text(s(R.string.block_screenshots))).visibleBounds.top)
     }
+    /** The log explains success and failure, contains no password, and can be copied. */
+    @Test fun connectionLog() {
+        openSsh(); fun log() = d.findObjects(By.textContains("---")).joinToString("\n") { it.text }
+        find(By.text(java.util.regex.Pattern.compile("bench.*"))).click(); find(By.text(s(R.string.conn_log))).click(); waitFor("log") { "logged in to $HOST as $USER" in log() }
+        val t = log(); for (x in listOf("Tap2Shell ${BuildConfig.VERSION_NAME}", "DNS: system", "connected to $HOST port ${servers.last().base}", "OpenSSH", "kex: ", "SHA256:", ", new", "host key accepted", "using the saved password", "Authentication succeeded")) assertTrue("no \"$x\" in $t", x in t)
+        assertFalse("the password is in the log", PASS in t); find(By.desc(s(R.string.copy_log))).click(); waitFor("copied") { onMain { app.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() } == t }
+        d.pressBack(); waitFor("the terminal is back") { live.view != null }; assertEquals(State.CONNECTED, live.state.value); exitToMenu()
+        val c = runBlocking { app.dao.allConnections().single() }; val f = app.logs.lines(app.logs.key(c)); waitFor("the end is logged") { f.value.last().endsWith("session closed, exit code 0") }
+        runBlocking { app.dao.save(c.copy(port = 1)) }; find(By.text("ssh · $HOST:1")).click(); waitFor("the failure is logged") { f.value.any { "$HOST port 1: " in it } && "session ended: " in f.value.last() }
+        assertEquals("one header per attempt", 2, f.value.count { "---" in it })
+    }
+    /** Disconnecting asks first, everywhere; removing a finished session does not. */
+    @Test fun disconnectIsConfirmed() {
+        openLocal(); val first = live; val x = By.pkg(pkg).desc(s(R.string.disconnect)); val sure = By.textContains(s(R.string.disconnect_sure))
+        find(x).click(); find(sure); find(By.text(s(R.string.cancel))).click(); Thread.sleep(500); assertEquals(State.CONNECTED, first.state.value); assertNotNull(first.view)
+        d.pressBack(); find(By.desc(s(R.string.settings))); find(x).click(); find(sure); find(By.text(s(R.string.cancel))).click(); Thread.sleep(500); assertEquals(State.CONNECTED, first.state.value)
+        find(x).click(); find(sure); find(By.clickable(true).hasDescendant(By.text(s(R.string.disconnect)))).click(); waitFor("removed from the list") { app.sessions.terminals.value.isEmpty() }; Thread.sleep(500)
+        openLocal(); find(x).click(); find(sure); find(By.clickable(true).hasDescendant(By.text(s(R.string.disconnect)))).click(); waitFor("disconnected") { app.sessions.terminals.value.isEmpty() }; find(By.desc(s(R.string.settings)))
+        openLocal(); Thread.sleep(500); exitToMenu(); find(x).click(); waitFor("removed without a question") { app.sessions.terminals.value.isEmpty() }
+    }
+    /** There is no button for it on the main screen: it is an ordinary connection. */
+    @Test fun localShellIsAddedAsConnection() {
+        assertFalse(d.hasObject(By.desc(s(R.string.local_shell)))); find(By.desc(s(R.string.add))).click(); find(By.text("SSH")).click(); find(By.text(s(R.string.local_shell))).click()
+        find(By.desc(s(R.string.save))).click(); find(By.desc(s(R.string.settings))); assertEquals(Protocol.LOCAL, runBlocking { app.dao.allConnections() }.single().type); openLocal()
+    }
     @Test fun ownDnsServers() {
         FakeDns(mapOf("bench.t2s.test" to HOST)).use { dns ->
             find(By.desc(s(R.string.settings))).click(); repeat(15) { if (!d.hasObject(By.text(s(R.string.dns_servers)))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }
             field(R.string.dns_servers, "dns.google"); Thread.sleep(500); assertEquals("names are not accepted", "", app.settings.prefs.value.dns); val at = "127.0.0.1:${dns.port}"
-            find(By.clazz("android.widget.EditText").text("dns.google")).text = at; waitFor("saved") { app.settings.prefs.value.dns == at }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.local_shell)))
+            find(By.clazz("android.widget.EditText").text("dns.google")).text = at; waitFor("saved") { app.settings.prefs.value.dns == at }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings)))
             runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "byname", host = "bench.t2s.test", port = servers.last().base, identityId = i)); app.dao.save(Connection(name = "unknown", host = "nowhere.t2s.test", identityId = i)) }
             find(By.text("byname")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust); waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; Thread.sleep(500); exitToMenu()
             find(By.text("unknown")).click(); waitFor("explained") { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.dns_not_found)) }
@@ -288,7 +313,7 @@ class UiTest {
         val c = runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.connection(app.dao.save(Connection(name = "bench", host = HOST, port = servers.last().base, identityId = i)))!! }
         fun edit() { find(By.text("bench")).longClick(); find(By.text(s(R.string.address))) }
         edit(); find(By.text(s(R.string.ip_auto))).click(); find(By.text(s(R.string.ip_v6))).click(); find(By.desc(s(R.string.save))).click()
-        waitFor("saved") { runBlocking { app.dao.connection(c.id) }!!.family == IpFamily.V6 }; find(By.desc(s(R.string.local_shell)))
+        waitFor("saved") { runBlocking { app.dao.connection(c.id) }!!.family == IpFamily.V6 }; find(By.desc(s(R.string.settings)))
         find(By.text("bench")).click(); waitFor("explained") { app.sessions.terminals.value.lastOrNull()?.state?.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.no_ipv6)) }
         onMain { app.sessions.closeAll() }; runBlocking { app.dao.save(c.copy(family = IpFamily.V4)) }; app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         find(By.text("bench")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust); waitFor("login over IPv4", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }
@@ -385,6 +410,29 @@ class UiTest {
         find(By.desc(s(R.string.back))).click(); find(By.text(s(R.string.active_sessions)))
     }
 
+    /** A red screen must show up in Recents only when both the switch and the lock are off; screenshots keep working either way. */
+    @Test fun recentsPreview() {
+        onMain { app.settings.update { it.copy(blockScreenshots = false) } }; openLocal(); type("printf '\\033[41m\\033[2J'; sleep 1000\r")
+        fun red(): Double { val b = (ui.takeScreenshot() ?: return 0.0).copy(android.graphics.Bitmap.Config.ARGB_8888, false); var n = 0; var all = 0
+            for (x in 0 until b.width step 9) for (y in 0 until b.height step 9) { all++; val c = b.getPixel(x, y); if (Color.red(c) > 140 && Color.green(c) < 60 && Color.blue(c) < 60) n++ }; return n.toDouble() / all }
+        fun recents(hidden: Boolean, f: (Prefs) -> Prefs) {
+            onMain { app.settings.update(f) }; Thread.sleep(1500); val normal = red(); assertTrue("screenshots must work: $normal", normal > 0.4)
+            d.pressHome(); Thread.sleep(2500); d.pressRecentApps(); Thread.sleep(3500); val r = red()
+            java.io.File(app.getExternalFilesDir(null), "recents-${if (hidden) "hidden" else "shown"}.png").outputStream().use { ui.takeScreenshot()!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+            assertTrue("preview, hidden=$hidden: $r", if (hidden) r < 0.001 else r > 0.1)
+            // Straight from the app: newer systems show the live window here, without pausing the activity
+            d.pressHome(); Thread.sleep(1000); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("terminal") { live.view != null && red() > 0.4 }
+            d.pressRecentApps(); Thread.sleep(3500); val direct = red(); assertTrue("live window, hidden=$hidden: $direct", if (hidden) direct < 0.001 else direct > 0.1)
+            d.pressHome(); Thread.sleep(1000); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("back in the terminal") { live.view != null && red() > 0.25 }; Thread.sleep(1500); assertFalse("returning opened the keyboard", imeShown())
+        }
+        recents(false) { it.copy(hideRecents = false) }; recents(true) { it.copy(hideRecents = true) }; recents(false) { it.copy(hideRecents = false) }
+        // A menu of the app itself takes the focus too, but must not cover anything
+        onMain { app.settings.update { it.copy(hideRecents = true) } }; find(By.desc(s(R.string.snippets))).click(); find(By.text(s(R.string.no_snippets))); Thread.sleep(700); assertFalse(ScreenGuard.covered); assertTrue(red() > 0.4)
+        // With screenshots blocked they are black either way, so check the cover itself. The open menu must be covered too
+        onMain { app.settings.update { it.copy(blockScreenshots = true) } }; d.pressRecentApps(); waitFor("covered") { ScreenGuard.covered || !MainActivity.visible }
+        d.pressHome(); Thread.sleep(1000); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("uncovered") { !ScreenGuard.covered && MainActivity.visible }
+        assertTrue("hidden by default", Prefs().hideRecents); assertTrue("the lock hides it too", ScreenGuard.hidesRecents(Prefs(hideRecents = false, blockScreenshots = false, hideFromAccessibility = false, lock = true)))
+    }
     @Test fun screenshotAndAccessibilityGuard() {
         onMain { app.settings.update { it.copy(terminalTheme = "light", speakTerminal = true) } }; openLocal(); type("echo SECRET\r"); waitFor("output") { screen().contains("SECRET") }
         fun black(): Boolean { val b = ui.takeScreenshot() ?: return true; val c = b.copy(android.graphics.Bitmap.Config.ARGB_8888, false); return (0 until 400).all { c.getPixel((it * 37) % c.width, c.height / 6 + (it * 53) % (c.height * 2 / 3)) == Color.BLACK } }

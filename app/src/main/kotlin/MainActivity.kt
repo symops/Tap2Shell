@@ -3,6 +3,7 @@ package com.symo.tap2shell
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -52,8 +53,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
-        ScreenGuard.apply(this, app.settings.prefs.value) // before the first frame
-        lifecycleScope.launch { app.settings.prefs.collect { ScreenGuard.apply(this@MainActivity, it) } }
+        ScreenGuard.apply(this, app.settings.prefs.value, away) // before the first frame
+        lifecycleScope.launch { app.settings.prefs.collect { ScreenGuard.apply(this@MainActivity, it, away) } }
         if (state == null) handle(intent)
         // Before Android 9 the first field gets the focus at launch and the keyboard opens by itself. Give the focus to the window root.
         findViewById<android.view.ViewGroup>(android.R.id.content).run { descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; isFocusable = true; isFocusableInTouchMode = true }
@@ -61,6 +62,9 @@ class MainActivity : FragmentActivity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     private fun handle(i: Intent) { if (i.action == Intent.ACTION_VIEW) quick.value = i.dataString?.let(QuickConnect::parse) }
+    private var away = false
+    override fun onResume() { super.onResume(); away = false; ScreenGuard.apply(this, app.settings.prefs.value, away) }
+    override fun onPause() { away = true; ScreenGuard.apply(this, app.settings.prefs.value, away); super.onPause() }
     override fun onStart() { super.onStart(); visible = true; app.lock.onShown() }
     override fun onStop() { super.onStop(); visible = false; if (!isChangingConfigurations) app.lock.onHidden() }
 
@@ -89,6 +93,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
         show(app.sessions.open(c, user))
     }
     fun show(s: LiveSession) { nav.navigate("term/${s.id}") { popUpTo("home"); launchSingleTop = true } }
+    fun log(c: Connection) = nav.navigate("log/" + Uri.encode(app.logs.key(c)))
     fun forward(f: com.symo.tap2shell.data.PortForward) = run { a.ensurePermissions(true); app.sessions.startForward(f) }
     fun sftp(c: Connection) = run { a.ensurePermissions(true); nav.navigate("sftp/${c.id}") }
 }
@@ -120,6 +125,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
             composable("home") { HomeScreen(act) }
             composable("settings") { SettingsScreen(act, a) }
             composable("keys") { KeysScreen(act) }
+            composable("log/{key}") { LogScreen(act, it.arguments!!.getString("key")!!) }
             composable("hosts") { KnownHostsScreen(act) }
             composable("connection/{id}") { ConnectionEditor(act, it.arguments!!.getString("id")!!.toLong()) }
             composable("identity/{id}") { IdentityEditor(act, it.arguments!!.getString("id")!!.toLong()) }

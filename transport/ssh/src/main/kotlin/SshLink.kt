@@ -24,17 +24,21 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         private set
     val isConnected get() = session?.isConnected == true
     @Volatile private var socket: Socket? = null
-    private val dialer = Dialer(endpoint.host, endpoint.port, endpoint.family, env.resolve)
+    private val dialer = Dialer(endpoint.host, endpoint.port, endpoint.family, env.log, env.resolve)
     /** The phone no longer has the address this connection was made from: no replies will come, so there is no point in waiting for a timeout. */
     val orphaned: Boolean get() = parent?.orphaned ?: socket?.localAddress?.let { a -> !a.isLoopbackAddress && runCatching { NetworkInterface.getByInetAddress(a) == null }.getOrDefault(false) } ?: false
 
-    fun connect() {
+    fun connect() = try { login() } catch (e: Exception) { env.log("${endpoint.host}: failed: ${e.message ?: e}"); throw e }
+
+    private fun login() {
         parent?.connect()
+        env.log("SSH: ${endpoint.host} port ${endpoint.port}" + (parent?.let { " through ${it.endpoint.host}" } ?: "") + if (endpoint.legacyAlgorithms) ", legacy algorithms are allowed" else "")
         val c = endpoint.credentials
         val user = c.username?.takeIf { it.isNotBlank() }
             ?: env.prompter.askText(endpoint.host, "Login", false)?.takeIf { it.isNotBlank() }
             ?: throw PermanentError("no username")
         if (c.privateKey != null) addKey(c)
+        jsch.instanceLogger = Steps()
         jsch.hostKeyRepository = Repository()
         val s = jsch.getSession(user, endpoint.host, endpoint.port)
         s.setConfig("StrictHostKeyChecking", "yes") // the decision is made in Repository.check()
@@ -62,7 +66,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
             if (m.contains("invalid server's version string")) throw PermanentError("The server does not support SSH-2 (SSH-1 is insecure and not supported)", e)
             throw if (m.startsWith("Auth") || m.contains("HostKey")) PermanentError(m, e) else IOException(m, e)
         }
-        s.timeout = 0
+        s.timeout = 0; env.log("logged in to ${endpoint.host} as $user")
         if (closed) { s.disconnect(); throw IOException("closed") }
     }
 
@@ -159,13 +163,21 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun close() { t?.close() }
     }
 
+    /** The steps of JSch worth reading; it does not log passwords, and unknown messages are dropped. */
+    private inner class Steps : Logger {
+        override fun isEnabled(level: Int) = level >= Logger.INFO
+        override fun log(level: Int, message: String) { if (level >= Logger.WARN || KEEP.any { message.startsWith(it) }) env.log(message.take(1000)) }
+    }
+
     private inner class Repository : HostKeyRepository {
         override fun check(host: String, key: ByteArray): Int {
             val b64 = Base64.getEncoder().encodeToString(key)
             val known = env.hostKeys.find(host)
-            if (known.any { it.keyBase64 == b64 }) return HostKeyRepository.OK
-            val info = HostKeyInfo(host, HostKey(host, key).type, b64, Keys.fingerprint(key))
-            if (env.prompter.confirmHostKey(info, known)) { env.hostKeys.replace(info); return HostKeyRepository.OK }
+            val info = HostKeyInfo(host, HostKey(host, key).type, b64, Keys.fingerprint(key)); val same = known.any { it.keyBase64 == b64 }
+            env.log("host key: ${info.type} ${info.fingerprint}, " + if (same) "known" else if (known.isEmpty()) "new" else "CHANGED, was ${known.joinToString { it.fingerprint }}")
+            if (same) return HostKeyRepository.OK
+            val trusted = env.prompter.confirmHostKey(info, known); env.log(if (trusted) "host key accepted" else "host key rejected")
+            if (trusted) { env.hostKeys.replace(info); return HostKeyRepository.OK }
             return if (known.isEmpty()) HostKeyRepository.NOT_INCLUDED else HostKeyRepository.CHANGED
         }
         override fun add(k: HostKey?, ui: UserInfo?) {}
@@ -188,6 +200,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun promptPassphrase(message: String?) = false
         override fun getPassword() = answer
         override fun promptPassword(message: String?): Boolean {
+            env.log(if (forPassword != null) "using the saved password" else "asking for the password")
             answer = forPassword ?: env.prompter.askText("$user@${endpoint.host}", "Password", true)
             forPassword = null
             return answer != null
@@ -197,11 +210,16 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun promptKeyboardInteractive(dest: String?, name: String?, instr: String?, prompt: Array<String>, echo: BooleanArray): Array<String>? {
             // Supply the saved password once and only for an explicit password prompt, never for a 2FA code prompt.
             if (prompt.size == 1 && !echo[0] && forKeyboard != null && prompt[0].contains("password", true))
-                return arrayOf(forKeyboard!!).also { forKeyboard = null; forPassword = null }
+                return arrayOf(forKeyboard!!).also { forKeyboard = null; forPassword = null; env.log("using the saved password") }
+            if (prompt.isNotEmpty()) env.log("the server asks to enter: ${prompt.joinToString { it.trim() }}")
             val title = "$user@${endpoint.host}"
             return Array(prompt.size) { i ->
                 env.prompter.askText(title, listOf(name, instr, prompt[i]).filterNot { it.isNullOrBlank() }.joinToString("\n"), !echo[i]) ?: return null
             }
         }
+    }
+
+    private companion object {
+        val KEEP = listOf("Remote version string", "Local version string", "kex: ", "server proposal: ", "Authentications that can continue", "Next authentication method", "Authentication succeeded", "Disconnecting from", "Caught an exception")
     }
 }

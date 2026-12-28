@@ -72,9 +72,18 @@ class ProtocolMatrixTest {
         try { p.expect("login:", 40_000); p.type("$USER\r"); p.expect("assword"); Thread.sleep(300); p.type("$PASS\r"); p.expect("$", 20_000)
             p.type("stty size; echo \$TERM-\$((6*7))\r"); p.expect("31 97"); p.expect("xterm-256color-42") } finally { t.close() }
     }
+    /** Each server has a single port for Mosh, and another device may be testing on it at the same moment. */
+    private fun moshInTurn(spec: SessionSpec, a: Answers): Pair<TerminalTransport, Probe> {
+        repeat(20) {
+            val t = app.providers.getValue(Protocol.MOSH).create(spec, a.env)
+            try { return t to Probe(t).start(88, 30) } catch (e: IOException) { t.close(); if ("Address already in use" !in e.message.orEmpty()) throw e; Thread.sleep(2000) }
+        }
+        throw AssertionError("the Mosh port is busy")
+    }
     @Test fun mosh() = each("Mosh", setOf("lenny")) { s -> // Mosh appeared in 2012
         val spec = SessionSpec(Protocol.MOSH, ep(s), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8")
-        val t = app.providers.getValue(Protocol.MOSH).create(spec, Answers().env); val p = Probe(t).start(88, 30)
+        val a = Answers(); val (t, p) = moshInTurn(spec, a)
+        val log = a.log.toList(); assertTrue("$log", log.any { "UDP port ${s.base + 4}" in it }); assertTrue("the session key is in the log", log.none { "MOSH CONNECT" in it || PASS in it })
         try { p.type("stty size; echo m-\$((6*7))\n"); p.expect("30 88"); p.expect("m-42"); t.resize(PtySize(70, 20)); Thread.sleep(500); p.type("clear; stty size\n"); p.expect("20 70")
             p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { t.close() }
     }
@@ -86,8 +95,8 @@ class ProtocolMatrixTest {
             for ((h, f, m) in listOf(Triple("::1", IpFamily.V4, Dialer.NO_V4), Triple(HOST, IpFamily.V6, Dialer.NO_V6)))
                 SshLink(at(ssh.port, f, h), Answers().env).use { l -> assertEquals(m, assertThrows(IOException::class.java) { l.connect() }.message) }
             val t = TelnetTransport("::1", tel.port, "xterm-256color", IpFamily.V6); try { Probe(t).start().expect("login:", 40_000) } finally { t.close() }
-            val m = app.providers.getValue(Protocol.MOSH).create(SessionSpec(Protocol.MOSH, at(ssh.port, IpFamily.V6), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8"), Answers().env)
-            val p = Probe(m).start(88, 30); try { p.type("echo m-\$((6*7))\n"); p.expect("m-42"); p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { m.close() }
+            val (m, p) = moshInTurn(SessionSpec(Protocol.MOSH, at(ssh.port, IpFamily.V6), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8"), Answers())
+            try { p.type("echo m-\$((6*7))\n"); p.expect("m-42"); p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { m.close() }
         } } }
     }
     @Test fun localShell() {

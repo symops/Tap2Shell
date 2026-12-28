@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Subject
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,6 +50,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.symo.tap2shell.data.KeyLayout
 import com.symo.tap2shell.data.VolumeKeys
+import com.symo.tap2shell.transport.Protocol
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalSession
@@ -126,7 +128,11 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     var search by rememberSaveable(id) { mutableStateOf<String?>(null) }; val rows = remember(p.keys) { KeyLayout.parse(p.keys) }
     var taps by remember { mutableIntStateOf(0) }; val ownKeyboard = !p.extraKeys || rows.take(2).none { KeyLayout.KEYBOARD in it }
     fun reconnect() { app.sessions.close(s); act.open(s.connection!!, QuickConnect.parse(s.title)?.user?.takeIf { s.connection.id == 0L }) }
-    fun disconnect() { app.sessions.close(s); act.nav.popBackStack("home", false) }
+    var end by remember(s) { mutableStateOf(false) }
+    fun close() { app.sessions.close(s); act.nav.popBackStack("home", false) }
+    fun disconnect() { if (state == State.CLOSED) close() else end = true }
+    if (end) AskDisconnect(s, { end = false }, ::close)
+    val log: (() -> Unit)? = s.connection?.takeIf { it.type != Protocol.LOCAL }?.let { c -> { act.log(c) } }
     fun font(d: Int) = app.settings.update { it.copy(fontSize = (it.fontSize + d).coerceIn(6, 40)) }
     DisposableEffect(p.keepScreenOn) { val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON; if (p.keepScreenOn) a.window.addFlags(f); onDispose { a.window.clearFlags(f) } }
     LaunchedEffect(s) { s.ended.collect { s.host?.let(::hideKeyboard); act.nav.popBackStack("home", false) } }
@@ -138,8 +144,10 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
         else if (p.topBar) Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ act.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             Box(Modifier.weight(1f)) {
-                Text(s.title + if (all.size > 1) "  ▾" else "", Modifier.fillMaxWidth().clickable(all.size > 1) { pickSession = true }.padding(vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                DropdownMenu(pickSession, { pickSession = false }) { ScreenGuard.ForThisWindow(); all.forEach { o -> DropdownMenuItem({ Text(o.title) }, { pickSession = false; act.show(o) }) } }
+                Text(s.title + if (all.size > 1 || log != null) "  ▾" else "", Modifier.fillMaxWidth().clickable(all.size > 1 || log != null) { pickSession = true }.padding(vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                DropdownMenu(pickSession, { pickSession = false }) { ScreenGuard.ForThisWindow()
+                    if (all.size > 1) all.forEach { o -> DropdownMenuItem({ Text(o.title) }, { pickSession = false; act.show(o) }) }
+                    if (log != null) { if (all.size > 1) HorizontalDivider(); DropdownMenuItem({ Text(stringResource(R.string.conn_log)) }, { pickSession = false; log() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Subject, null) }) } }
             }
             if (state == State.CONNECTING) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             if (state == State.CLOSED) IconButton(::reconnect) { Icon(Icons.Default.Refresh, stringResource(R.string.reconnect)) }
@@ -170,7 +178,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                 val px = (p.fontSize * dens).toInt(); if (v.tag != px) { v.tag = px; v.setTextSize(px) }
             }
         }
-            if (!p.topBar && query == null) Floating(s, state, taps, ownKeyboard, all, snippets, Modifier.align(Alignment.TopEnd), { search = "" }, act::show, ::reconnect, ::disconnect)
+            if (!p.topBar && query == null) Floating(s, state, taps, ownKeyboard, all, snippets, Modifier.align(Alignment.TopEnd), { search = "" }, act::show, ::reconnect, ::disconnect, log)
         }
         if (p.extraKeys) ExtraKeys(s, mods, rows)
     }
@@ -189,7 +197,7 @@ private fun toggleKeyboard(s: LiveSession) {
  * by themselves; without a connection they stay, to show the state and offer to reconnect.
  */
 @Composable private fun Floating(s: LiveSession, state: State, taps: Int, keyboard: Boolean, all: List<LiveSession>, snippets: List<com.symo.tap2shell.data.Snippet>, modifier: Modifier,
-    search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit) {
+    search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit, log: (() -> Unit)?) {
     var visible by remember { mutableStateOf(true) }; var menu by remember { mutableStateOf(false) }; var pick by remember { mutableStateOf(false) }; var used by remember { mutableIntStateOf(0) }
     LaunchedEffect(taps, used, menu, state) { visible = true; if (!menu && state == State.CONNECTED) { delay(3000); visible = false } }
     if (!visible) return
@@ -209,6 +217,7 @@ private fun toggleKeyboard(s: LiveSession) {
                     if (state == State.CLOSED) Item(R.string.reconnect, Icons.Default.Refresh, reconnect)
                     Item(R.string.search, Icons.Default.Search, search); Item(R.string.paste, Icons.Default.ContentPaste) { s.paste() }
                     DropdownMenuItem({ Text(stringResource(R.string.snippets)) }, { pick = true }, leadingIcon = { Icon(Icons.Default.Code, null) })
+                    if (log != null) Item(R.string.conn_log, Icons.AutoMirrored.Filled.Subject, log)
                     Item(R.string.disconnect, Icons.Default.Close, disconnect)
                 }
             }

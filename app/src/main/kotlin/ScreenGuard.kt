@@ -2,8 +2,12 @@ package com.symo.tap2shell
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,12 +21,40 @@ import com.symo.tap2shell.data.Prefs
 
 /** Optional protection of the screen from screenshots and accessibility services. */
 object ScreenGuard {
-    fun apply(a: Activity, p: Prefs) {
+    /** The lock would be of little use if the last screen stayed visible in Recents. */
+    fun hidesRecents(p: Prefs) = p.hideRecents || p.lock || p.blockScreenshots || p.hideFromAccessibility
+
+    /** [away]: the activity is paused. */
+    fun apply(a: Activity, p: Prefs, away: Boolean) {
         // An accessibility service can take screenshots itself, so blocking it also sets FLAG_SECURE.
-        val secure = p.blockScreenshots || p.hideFromAccessibility
+        // Before Android 13 only FLAG_SECURE hides the preview; set on leaving, it does not get in the way of screenshots.
+        val secure = p.blockScreenshots || p.hideFromAccessibility || (Build.VERSION.SDK_INT < 33 && away && hidesRecents(p))
         a.window.setFlags(if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
-        if (Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!secure && !p.lock)
+        if (Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!hidesRecents(p))
         hide(a.window.decorView, p.hideFromAccessibility)
+        if (activity !== a) { activity = a; windows.clear(); covered = false; watch(a.window.decorView) }
+        if (covered && !hidesRecents(p)) cover(false)
+    }
+
+    private var activity: Activity? = null
+    private val windows = LinkedHashSet<View>()
+    var covered = false; private set
+    private val coverNow = Runnable { val a = activity; if (a != null && windows.none { it.hasWindowFocus() } && !a.isInMultiWindowMode && hidesRecents(app.settings.prefs.value)) cover(true) }
+
+    /**
+     * Opened straight from the app, Recents shows its live window rather than a snapshot. FLAG_SECURE does not blank it on the phone's own display,
+     * and the activity is not even paused: the only sign is that no window of the app has the focus. So the content is covered at that moment.
+     * The delay lets the focus move between the windows of the app without a flash.
+     */
+    private fun watch(root: View): () -> Unit {
+        val l = ViewTreeObserver.OnWindowFocusChangeListener { on -> root.removeCallbacks(coverNow); if (on) { if (covered) cover(false) } else root.postDelayed(coverNow, 100) }
+        windows.add(root); root.viewTreeObserver.addOnWindowFocusChangeListener(l)
+        return { windows.remove(root); root.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(l) }
+    }
+    private fun cover(on: Boolean) {
+        covered = on; val main = activity?.window?.decorView ?: return
+        main.foreground = if (on) ColorDrawable(if (main.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) Color.BLACK else Color.WHITE) else null
+        windows.forEach { if (it !== main) it.alpha = if (on) 0f else 1f }
     }
 
     /**
@@ -49,6 +81,7 @@ object ScreenGuard {
     /** Dialogs and menus are separate windows: call this inside the content of each. They inherit FLAG_SECURE. */
     @Composable fun ForThisWindow() {
         val v = LocalView.current; val p by app.settings.prefs.collectAsStateWithLifecycle()
+        DisposableEffect(v) { val stop = watch(v.rootView); onDispose(stop) }
         DisposableEffect(v, p.hideFromAccessibility) { hide(v.rootView, p.hideFromAccessibility); onDispose { } }
     }
 }

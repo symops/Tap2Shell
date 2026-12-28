@@ -61,6 +61,15 @@ class SshTest {
             assertEquals("ok\n", linked(ep(b)) { it.exec("echo ok", 5000) })
         }
     }
+    @Test fun logShowsStepsWithoutSecrets() {
+        File(dir, "logkey.pub").delete(); run("ssh-keygen", "-q", "-t", "ed25519", "-N", "sEcReT-1", "-f", "$dir/logkey"); File(dir, "auth").appendText(File(dir, "logkey.pub").readText()); val b = File(dir, "logkey").readBytes()
+        fun log(e: Endpoint, s: Store = Store()) = java.util.Collections.synchronizedList(ArrayList<String>()).also { l -> runCatching { SshLink(e, TransportEnv(s, s, { l += it })).use { it.connect() } } }.toList().also(::println)
+        val ok = log(ep(b, pass = "sEcReT-1")).joinToString("\n")
+        for (x in listOf("SSH: 127.0.0.1 port $port", "trying 127.0.0.1", "connected to 127.0.0.1", "Remote version string: SSH-2.0-OpenSSH", "host key: ssh-ed25519 SHA256:", "host key accepted", "kex: ", "Next authentication method: publickey", "Authentication succeeded (publickey)", "logged in to 127.0.0.1 as $user")) assertTrue("no \"$x\" in\n$ok", x in ok)
+        assertFalse(ok, "sEcReT" in ok || b.toString(Charsets.US_ASCII).lines()[1] in ok)
+        assertTrue("host key rejected" in log(ep(), Store(accept = false)).joinToString("\n")); assertTrue(log(Endpoint("127.0.0.1", 1, Credentials(user))).last().startsWith("127.0.0.1: failed: "))
+        assertTrue(log(ep(via = ep())).any { it == "SSH: 127.0.0.1 port $port through 127.0.0.1" })
+    }
     @Test fun encryptedOpenSshKey() {
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "secret", "-f", "$dir/enc")
         File(dir, "auth").appendText(File(dir, "enc.pub").readText())

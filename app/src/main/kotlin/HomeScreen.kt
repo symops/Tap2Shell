@@ -42,7 +42,6 @@ fun Context.copy(text: String) { getSystemService<ClipboardManager>()?.setPrimar
     val tabs = listOf(R.string.connections to Icons.Default.Dns, R.string.forwards to Icons.Default.SwapHoriz, R.string.identities to Icons.Default.Key, R.string.snippets to Icons.Default.Code)
     Scaffold(
         topBar = { TopAppBar({ Text(stringResource(if (tab == 0) R.string.app_name else tabs[tab].first)) }, actions = {
-            if (tab == 0) IconButton({ act.open(Connection(type = Protocol.LOCAL, port = 0, name = app.getString(R.string.local_shell))) }) { Icon(Icons.Default.PhoneAndroid, stringResource(R.string.local_shell)) }
             IconButton({ act.nav.navigate("settings") }) { Icon(Icons.Default.Settings, stringResource(R.string.settings)) }
         }) },
         bottomBar = { NavigationBar { tabs.forEachIndexed { i, (t, ic) -> NavigationBarItem(tab == i, { tab = i }, { Icon(ic, null) }, label = { Text(stringResource(t), maxLines = 1, overflow = TextOverflow.Ellipsis) }) } } },
@@ -66,7 +65,7 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
     val all by remember { app.dao.connections() }.collectAsStateWithLifecycle(null)
     val groups by remember { app.dao.groups() }.collectAsStateWithLifecycle(emptyList())
     val live by app.sessions.terminals.collectAsStateWithLifecycle()
-    var q by rememberSaveable { mutableStateOf("") }; var delete by remember { mutableStateOf<Connection?>(null) }
+    var q by rememberSaveable { mutableStateOf("") }; var delete by remember { mutableStateOf<Connection?>(null) }; var end by remember { mutableStateOf<LiveSession?>(null) }
     val target = QuickConnect.parse(q); val ctx = LocalContext.current
     fun go() { if (target != null && ('@' in q || '.' in q || ':' in q || all.orEmpty().none { it.title.contains(q, true) })) { act.open(target.connection, target.user); q = "" } }
     val shown = all.orEmpty().filter { q.isBlank() || it.title.contains(q, true) || it.host.contains(q, true) }
@@ -80,7 +79,7 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
                 val st by s.state.collectAsStateWithLifecycle()
                 ListItem({ Text(s.title) }, Modifier.clickable { act.show(s) }, supportingContent = { Text(stringResource(st.label)) },
                     leadingContent = { Icon((s.connection?.type ?: Protocol.SSH).icon, null, tint = if (st == State.CONNECTED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) },
-                    trailingContent = { IconButton({ app.sessions.close(s) }) { Icon(Icons.Default.Close, stringResource(R.string.disconnect)) } })
+                    trailingContent = { IconButton({ if (st == State.CLOSED) app.sessions.close(s) else end = s }) { Icon(Icons.Default.Close, stringResource(R.string.disconnect)) } })
             }
         }
         val names = groups.associate { it.id to it.name }
@@ -92,6 +91,7 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
                     trailingContent = { Menu(buildList {
                         add(Triple(R.string.edit, Icons.Default.Edit) { act.nav.navigate("connection/${c.id}") })
                         if (c.type == Protocol.SSH || c.type == Protocol.MOSH) add(Triple(R.string.files, Icons.Default.Folder) { act.sftp(c) })
+                        if (c.type != Protocol.LOCAL) add(Triple(R.string.conn_log, Icons.AutoMirrored.Filled.Subject) { act.log(c) })
                         add(Triple(R.string.duplicate, Icons.Default.ContentCopy) { act.run { act.nav.navigate("connection/" + app.dao.save(c.copy(id = 0, name = c.title + " 2", useCount = 0))) } })
                         if (ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) add(Triple(R.string.shortcut, Icons.Default.AddToHomeScreen) {
                             ShortcutManagerCompat.requestPinShortcut(ctx, ShortcutInfoCompat.Builder(ctx, "c${c.id}").setShortLabel(c.title).setIcon(IconCompat.createWithResource(ctx, R.mipmap.ic_launcher)).setIntent(LaunchActivity.intent(ctx, c.id)).build(), null); Unit
@@ -102,12 +102,14 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
         }
     }
     if (all?.isEmpty() == true && live.isEmpty()) Empty(R.string.no_connections)
+    end?.let { s -> AskDisconnect(s, { end = null }) { app.sessions.close(s) } }
     delete?.let { c -> Ask(stringResource(R.string.delete), c.title, stringResource(R.string.delete), { delete = null }) { delete = null; act.run {
         val users = app.dao.routedThrough(c.id)
         if (users.isNotEmpty()) act.toast(ctx.getString(R.string.used_as_jump, users.joinToString { it.title }))
-        else { app.dao.delete(c); ShortcutManagerCompat.disableShortcuts(ctx, listOf("c${c.id}"), null); ConnectionsWidget.refresh(ctx) }
+        else { app.dao.delete(c); app.logs.forget(c); ShortcutManagerCompat.disableShortcuts(ctx, listOf("c${c.id}"), null); ConnectionsWidget.refresh(ctx) }
     } } }
 }
+@Composable fun AskDisconnect(s: LiveSession, dismiss: () -> Unit, f: () -> Unit) = Ask(stringResource(R.string.disconnect), s.title + "\n\n" + stringResource(R.string.disconnect_sure), stringResource(R.string.disconnect), dismiss) { dismiss(); f() }
 val State.label get() = when (this) { State.CONNECTING -> R.string.connecting; State.CONNECTED -> R.string.connected; State.CLOSED -> R.string.closed }
 @Composable fun Header(t: String) = Text(t, Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
 

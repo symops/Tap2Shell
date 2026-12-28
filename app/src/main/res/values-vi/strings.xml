@@ -199,5 +199,11 @@
     <string name="dns_hint">Để trống: DNS của hệ thống. Các địa chỉ IP cách nhau bằng dấu phẩy: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">Máy chủ DNS không biết máy chủ này</string>
     <string name="dns_no_answer">Máy chủ DNS không trả lời</string>
+    <string name="hide_recents">Ẩn bản xem trước trong ứng dụng gần đây</string>
+    <string name="hide_recents_hint">Danh sách ứng dụng gần đây hiển thị thẻ trống thay cho màn hình, ngay cả khi cho phép chụp màn hình</string>
+    <string name="conn_log">Nhật ký kết nối</string>
+    <string name="log_empty">Chưa có gì. Hãy kết nối, các bước sẽ hiện ở đây. Nhật ký không chứa mật khẩu hay khóa và được giữ đến khi đóng ứng dụng</string>
+    <string name="copy_log">Sao chép nhật ký</string>
+    <string name="disconnect_sure">Phiên sẽ kết thúc và các chương trình đang chạy trong đó có thể dừng</string>
     <plurals name="active"><item quantity="other">%d kết nối đang hoạt động</item></plurals>
 </resources>

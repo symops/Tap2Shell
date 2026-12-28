@@ -199,5 +199,11 @@
     <string name="dns_hint">留空则使用系统 DNS。IP 地址用逗号分隔：1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">DNS 服务器找不到此主机</string>
     <string name="dns_no_answer">DNS 服务器没有响应</string>
+    <string name="hide_recents">在最近任务中隐藏预览</string>
+    <string name="hide_recents_hint">即使允许截屏，最近任务列表中也只显示空白卡片</string>
+    <string name="conn_log">连接日志</string>
+    <string name="log_empty">暂无内容。连接后，这里会显示各个步骤。日志不包含密码或密钥，保留到应用关闭为止</string>
+    <string name="copy_log">复制日志</string>
+    <string name="disconnect_sure">会话将结束，其中启动的程序可能会停止</string>
     <plurals name="active"><item quantity="other">%d 个活动连接</item></plurals>
 </resources>

@@ -27,7 +27,7 @@ class SpyTest {
         shell("settings delete secure enabled_accessibility_services")
         onMain { app.sessions.closeAll(); app.settings.setPin(null); app.settings.update { Prefs(terminalTheme = "light", hideFromAccessibility = false, topBar = true) }; app.lock.locked.value = false }
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.local_shell))), 15_000)); assertNull(d.findObject(By.text(s(R.string.a11y_found))))
+        assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.settings))), 15_000)); assertNull(d.findObject(By.text(s(R.string.a11y_found))))
         shell("settings put secure enabled_accessibility_services $service"); shell("settings put secure accessibility_enabled 1")
         // Android freezes the process of the test APK as a background one, and the spy silently stops watching.
         if (Build.VERSION.SDK_INT >= 34) { waitFor("spy process") { shell("pidof ${inst.context.packageName}").isNotBlank() }; shell("am unfreeze --sticky ${inst.context.packageName}") }
@@ -44,7 +44,7 @@ class SpyTest {
 
     @Test fun warnsHidesAndTrusts() {
         assertNotNull("no warning", d.wait(Until.findObject(By.text(s(R.string.a11y_found))), 10_000)); assertNotNull(d.findObject(By.text("T2S Spy")))
-        d.findObject(By.text(s(R.string.later))).click(); d.wait(Until.findObject(By.desc(s(R.string.local_shell))), 5000).click()
+        d.findObject(By.text(s(R.string.later))).click(); d.openLocalShell()
         waitFor("shell") { app.sessions.terminals.value.lastOrNull()?.state?.value == State.CONNECTED }
         onMain { app.sessions.terminals.value.last().terminal.write("echo TOPSECRET\r") }
         // Without full hiding the service sees the interface but not the terminal text, including during selection.
@@ -68,6 +68,6 @@ class SpyTest {
         fun restart() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         restart(); assertNotNull(d.wait(Until.findObject(By.text(s(R.string.a11y_trust))), 10_000)); d.findObject(By.text(s(R.string.a11y_trust))).click()
         waitFor("trust saved") { app.settings.prefs.value.trustedServices.contains(service) }
-        restart(); assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.local_shell))), 10_000)); Thread.sleep(1000); assertNull(d.findObject(By.text(s(R.string.a11y_found))))
+        restart(); assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.settings))), 10_000)); Thread.sleep(1000); assertNull(d.findObject(By.text(s(R.string.a11y_found))))
     }
 }

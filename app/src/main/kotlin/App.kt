@@ -17,6 +17,7 @@ class App : Application() {
     val dao by lazy { Db.open(this).dao() }
     val settings by lazy { Settings(this) }
     val prompts = Prompts()
+    val logs = ConnectionLogs()
     val network by lazy { NetworkMonitor(this) }
     val lock by lazy { AppLock(settings) }
 

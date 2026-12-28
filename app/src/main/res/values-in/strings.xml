@@ -199,5 +199,11 @@
     <string name="dns_hint">Kosong: DNS sistem. Alamat IP dipisahkan koma: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">Server DNS tidak mengenal host ini</string>
     <string name="dns_no_answer">Server DNS tidak menjawab</string>
+    <string name="hide_recents">Sembunyikan pratinjau di aplikasi terbaru</string>
+    <string name="hide_recents_hint">Kartu kosong ditampilkan sebagai ganti layar di daftar aplikasi terbaru, meskipun tangkapan layar diizinkan</string>
+    <string name="conn_log">Log koneksi</string>
+    <string name="log_empty">Masih kosong. Sambungkan, dan langkah-langkahnya akan muncul di sini. Log tidak berisi kata sandi atau kunci dan disimpan hingga aplikasi ditutup</string>
+    <string name="copy_log">Salin log</string>
+    <string name="disconnect_sure">Sesi akan berakhir dan program yang dijalankan di dalamnya mungkin berhenti</string>
     <plurals name="active"><item quantity="other">%d koneksi aktif</item></plurals>
 </resources>

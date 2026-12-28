@@ -42,7 +42,8 @@ class Answers(private val password: String? = PASS) : Prompter, HostKeyStore {
     override fun confirmHostKey(key: HostKeyInfo, known: List<HostKeyInfo>) = known.isEmpty()
     override fun find(host: String) = listOfNotNull(keys[host])
     override fun replace(key: HostKeyInfo) { keys[key.host] = key }
-    val env get() = TransportEnv(this, this)
+    val log = java.util.Collections.synchronizedList(ArrayList<String>())
+    val env get() = TransportEnv(this, this, { log += it })
 }
 
 /** A terminal without a screen: collects the output of the transport. */
@@ -82,4 +83,13 @@ class FakeDns(private val names: Map<String, String>) : java.io.Closeable {
         q[2] = 0x81.toByte(); q[3] = (if (ip == null) 0x83 else 0x80).toByte(); if (a != null) q[7] = 1
         val r = if (a == null) q else q + byteArrayOf(0xC0.toByte(), 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4) + a; s.send(java.net.DatagramPacket(r, r.size, p.socketAddress)) } } }
     override fun close() = s.close()
+}
+
+/** Opens a new local shell from the main screen, adding the connection if needed. */
+fun androidx.test.uiautomator.UiDevice.openLocalShell() {
+    val name = app.getString(R.string.local_shell); val text = androidx.test.uiautomator.By.text(name)
+    kotlinx.coroutines.runBlocking { if (app.dao.allConnections().none { it.type == Protocol.LOCAL }) app.dao.save(com.symo.tap2shell.data.Connection(name = name, type = Protocol.LOCAL, port = 0)) }
+    // Its row has two such texts and comes after the active sessions
+    waitFor("the local shell in the list") { findObjects(text).size >= app.sessions.terminals.value.count { it.title == name } + 2 }
+    findObjects(text).last().click()
 }

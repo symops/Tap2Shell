@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
         Header(stringResource(R.string.security))
         Toggle(stringResource(R.string.hide_a11y), p.hideFromAccessibility, stringResource(R.string.hide_a11y_hint)) { v -> set { it.copy(hideFromAccessibility = v) } }
         Toggle(stringResource(R.string.block_screenshots), p.blockScreenshots || p.hideFromAccessibility, stringResource(R.string.block_screenshots_hint), enabled = !p.hideFromAccessibility) { v -> set { it.copy(blockScreenshots = v) } }
+        (p.lock || p.blockScreenshots || p.hideFromAccessibility).let { always -> Toggle(stringResource(R.string.hide_recents), p.hideRecents || always, stringResource(R.string.hide_recents_hint), enabled = !always) { v -> set { it.copy(hideRecents = v) } } }
         Toggle(stringResource(R.string.speak_terminal), p.speakTerminal && !p.hideFromAccessibility, stringResource(R.string.speak_terminal_hint), !p.hideFromAccessibility) { v -> set { it.copy(speakTerminal = v) } }
         Toggle(stringResource(R.string.warn_a11y), p.warnAccessibility, stringResource(R.string.warn_a11y_hint)) { v -> set { it.copy(warnAccessibility = v) } }
         if (p.trustedServices.isNotEmpty()) TextButton({ set { it.copy(trustedServices = emptySet()) } }) { Text(stringResource(R.string.forget_trusted)) }

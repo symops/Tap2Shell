@@ -37,7 +37,8 @@ private class MoshTransport(private val context: Context, private val spec: Sess
             reply = ssh.exec(spec.moshCommand?.takeIf { it.isNotBlank() } ?: MoshProvider.DEFAULT_COMMAND, 20_000, size)
         } finally { ssh.close(); synchronized(lock) { link = null } }
         val m = Regex("""MOSH CONNECT (\d{1,5}) ([A-Za-z0-9/+]{22})""").find(reply)
-            ?: throw IOException("mosh-server: " + reply.trim().take(500).ifEmpty { "no reply" })
+            ?: throw IOException("mosh-server: " + reply.trim().take(500).ifEmpty { "no reply" }).also { env.log(it.message!!) }
+        env.log("mosh-server is waiting on UDP port ${m.groupValues[1]}, starting mosh-client for $ip") // the reply also contains the session key
         val exe = File(context.applicationInfo.nativeLibraryDir, "libmosh-client.so").path
         val vars = System.getenv().filterKeys { it != "LD_PRELOAD" } + mapOf(
             "MOSH_KEY" to m.groupValues[2], "TERM" to spec.termType, "LANG" to "C.UTF-8",

@@ -199,5 +199,11 @@
     <string name="dns_hint">Leer: System-DNS. IP-Adressen durch Kommas getrennt: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">Die DNS-Server kennen diesen Host nicht</string>
     <string name="dns_no_answer">Die DNS-Server antworten nicht</string>
+    <string name="hide_recents">Vorschau in „Letzte Apps“ ausblenden</string>
+    <string name="hide_recents_hint">In der Liste der letzten Apps erscheint statt des Bildschirms eine leere Karte, auch wenn Screenshots erlaubt sind</string>
+    <string name="conn_log">Verbindungsprotokoll</string>
+    <string name="log_empty">Noch leer. Nach dem Verbinden erscheinen hier die einzelnen Schritte. Das Protokoll enthält keine Passwörter oder Schlüssel und bleibt bis zum Beenden der App erhalten</string>
+    <string name="copy_log">Protokoll kopieren</string>
+    <string name="disconnect_sure">Die Sitzung wird beendet, darin gestartete Programme können anhalten</string>
     <plurals name="active"><item quantity="one">%d aktive Verbindung</item><item quantity="other">%d aktive Verbindungen</item></plurals>
 </resources>

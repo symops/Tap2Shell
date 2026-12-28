@@ -76,7 +76,8 @@ interface Prompter {
     fun showMessage(message: String) {}
 }
 
-class TransportEnv(val prompter: Prompter, val hostKeys: HostKeyStore, val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() })
+/** [log] receives the steps of connecting in plain English, like `ssh -v`. Never pass secrets to it: the user may share the log. */
+class TransportEnv(val prompter: Prompter, val hostKeys: HostKeyStore, val log: (String) -> Unit = {}, val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() })
 
 /** Where a protocol plugs into the app: a new module is a new implementation plus a line in the registry. */
 interface TransportProvider {

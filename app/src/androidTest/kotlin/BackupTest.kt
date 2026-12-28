@@ -33,12 +33,12 @@ class BackupTest {
     }
 
     @Test fun movesEverythingAndHidesSecrets() = runBlocking {
-        val before = picture(); val p = Prefs(fontSize = 21, keys = "ESC CTRL", reconnect = false, blockScreenshots = false)
+        val before = picture(); val p = Prefs(fontSize = 21, keys = "ESC CTRL", reconnect = false, blockScreenshots = false, hideRecents = false)
         val file = Backup.seal(Backup.collect(dao, p), pass)
         for (x in listOf("секрет", "gateway", "tmux", "SHA256")) assertFalse("text visible in the file: $x", String(file).contains(x))
         app.deleteAll(); assertNotEquals(before, picture())
         val c = Backup.open(file, pass); Backup.restore(dao, c, false); assertEquals(before, picture())
-        val n = c.apply(Prefs()); assertEquals(21, n.fontSize); assertEquals("ESC CTRL", n.keys); assertFalse(n.reconnect); assertTrue("a backup must not weaken the protection", n.blockScreenshots)
+        val n = c.apply(Prefs()); assertEquals(21, n.fontSize); assertEquals("ESC CTRL", n.keys); assertFalse(n.reconnect); assertTrue("a backup must not weaken the protection", n.blockScreenshots && n.hideRecents)
         // Loading again creates no duplicates, and neither does replacing
         Backup.restore(dao, c, false); assertEquals(before, picture()); dao.save(Connection(name = "extra", host = "x")); Backup.restore(dao, c, true); assertEquals(before, picture())
     }

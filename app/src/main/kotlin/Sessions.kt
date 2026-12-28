@@ -34,8 +34,9 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
         state.value = State.CONNECTED; if (connectedAt == 0L) connectedAt = SystemClock.elapsedRealtime()
         if (!snippet.isNullOrBlank()) send(snippet)
     }
+    private fun log(m: String) { connection?.let { app.logs.writer(it)(m) } }
     private fun note(id: Int) = "\r\n\u001b[0;33m[" + app.getString(id) + "]\u001b[0m\r\n"
-    override fun lost(): String { onMain { state.value = State.CONNECTING }; return note(R.string.reconnecting) }
+    override fun lost(): String { log("connection lost, reconnecting"); onMain { state.value = State.CONNECTING }; return note(R.string.reconnecting) }
     override fun greeting() = note(R.string.reconnected)
     /** A new login is a new shell, so the command to run after login (such as tmux attach) runs again. */
     override fun restored() = onMain { onConnected() }
@@ -54,7 +55,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
         (exitCode == 0 || (connection?.type != Protocol.MOSH && SystemClock.elapsedRealtime() - connectedAt > 3000))
 
     override fun onClosed(exitCode: Int, error: String?) {
-        state.value = State.CLOSED
+        state.value = State.CLOSED; log(if (error != null) "session ended: $error" else "session closed, exit code $exitCode")
         terminal.print("\r\n\u001b[0;33m[" + when {
             error != null -> app.getString(R.string.session_error, localized(error))
             exitCode != 0 -> app.getString(R.string.session_exit, exitCode)
@@ -111,8 +112,10 @@ class Sessions(private val app: App) {
     val activeCount get() = terminals.value.count { it.state.value != State.CLOSED } + forwards.value.size + files.value.size
 
     /** Read at every connection, so a change of the setting also applies to reconnecting. */
+    private fun resolver(log: (String) -> Unit): (String) -> List<InetAddress> = { host -> log("DNS: " + app.settings.prefs.value.dns.ifBlank { "system" }); resolve(host) }
     private fun resolve(host: String) = DnsClient.parseServers(app.settings.prefs.value.dns).orEmpty().let { if (it.isEmpty()) InetAddress.getAllByName(host).toList() else DnsClient(it).resolve(host) }
-    private fun env(owner: Any) = TransportEnv(app.prompts.prompter(owner), hostKeys, ::resolve)
+    private fun env(owner: Any, c: Connection) = env(app.prompts.prompter(owner), c)
+    private fun env(p: Prompter, c: Connection): TransportEnv { val log = app.logs.writer(c); return TransportEnv(p, hostKeys, log, resolver(log)) }
 
     suspend fun endpoint(c: Connection, seen: Set<Long> = emptySet()): Endpoint = withContext(Dispatchers.IO) {
         if (c.id != 0L && c.id in seen) throw IOException(app.getString(R.string.via_loop))
@@ -127,12 +130,12 @@ class Sessions(private val app: App) {
     suspend fun open(c: Connection, quickUser: String? = null): LiveSession {
         val e = if (c.type == Protocol.LOCAL) null else endpoint(c).let { if (quickUser == null) it else Endpoint(it.host, it.port, Credentials(quickUser)) }
         val snippet = c.snippetId?.takeIf { c.type != Protocol.TELNET }?.let { app.dao.snippet(it)?.content }
-        val s = LiveSession(nextId++, c.title, c, snippet)
+        val s = LiveSession(nextId++, c.title, c, snippet); app.logs.start(c)
         val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding)
         val provider = app.providers.getValue(c.type)
-        val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s)) else {
+        val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s, c)) else {
             val prompter = Remembering(app.prompts.prompter(s))
-            Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, TransportEnv(prompter, hostKeys, ::resolve)) }
+            Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, env(prompter, c)) }
         }
         s.terminal = TerminalSession(transport, app.settings.prefs.value.scrollback, s, s)
         terminals.update { it + s }; dropFinishedTwins(s); changed()
@@ -159,9 +162,9 @@ class Sessions(private val app: App) {
             val prompter = Remembering(app.prompts.prompter(live)); var attempt = 0; var worked = false
             fun again() = app.settings.prefs.value.reconnect && attempt < Backoff.LIMIT
             try {
-                val e = endpoint(app.dao.connection(f.connectionId) ?: return@launch)
+                val c = app.dao.connection(f.connectionId) ?: return@launch; val e = endpoint(c); app.logs.start(c)
                 while (true) {
-                    prompter.again(); val link = SshLink(e, TransportEnv(prompter, hostKeys, ::resolve)); live.link = link
+                    prompter.again(); val link = SshLink(e, env(prompter, c)); live.link = link
                     try {
                         withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.forward(ForwardSpec(f.mode, f.localPort, f.host, f.remotePort)) } }
                         live.state.value = State.CONNECTED; val since = SystemClock.elapsedRealtime()
@@ -187,7 +190,7 @@ class Sessions(private val app: App) {
     suspend fun openSftp(c: Connection): LiveSftp {
         val s = LiveSftp(c); files.update { it + s }; changed()
         try {
-            val link = SshLink(endpoint(c), env(s)); s.link = link
+            app.logs.start(c); val link = SshLink(endpoint(c), env(s, c)); s.link = link
             s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.sftp() } }
             return s
         } catch (e: Exception) { closeSftp(s); throw e }

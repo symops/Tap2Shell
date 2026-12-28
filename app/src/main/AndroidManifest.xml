@@ -16,7 +16,7 @@
         android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:fullBackupContent="false"
         android:supportsRtl="true" android:enableOnBackInvokedCallback="true">
 
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="stateHidden|adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

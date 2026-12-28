@@ -199,5 +199,11 @@
     <string name="dns_hint">Vide : DNS du système. Adresses IP séparées par des virgules : 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">Les serveurs DNS ne connaissent pas cet hôte</string>
     <string name="dns_no_answer">Les serveurs DNS ne répondent pas</string>
+    <string name="hide_recents">Masquer l’aperçu dans les applis récentes</string>
+    <string name="hide_recents_hint">Une carte vide remplace l’écran dans la liste des applis récentes, même si les captures d’écran sont autorisées</string>
+    <string name="conn_log">Journal de connexion</string>
+    <string name="log_empty">Vide pour le moment. Connectez-vous et les étapes s’afficheront ici. Le journal ne contient ni mots de passe ni clés et est conservé jusqu’à la fermeture de l’appli</string>
+    <string name="copy_log">Copier le journal</string>
+    <string name="disconnect_sure">La session se terminera et les programmes lancés peuvent s’arrêter</string>
     <plurals name="active"><item quantity="one">%d connexion active</item><item quantity="many">%d de connexions actives</item><item quantity="other">%d connexions actives</item></plurals>
 </resources>

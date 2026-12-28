@@ -199,5 +199,11 @@
     <string name="dns_hint">Пуста — сістэмныя. IP-адрасы праз коску: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">DNS-серверы не ведаюць такога вузла</string>
     <string name="dns_no_answer">DNS-серверы не адказваюць</string>
+    <string name="hide_recents">Хаваць мініяцюру ў «Нядаўніх»</string>
+    <string name="hide_recents_hint">Замест экрана ў спісе нядаўніх праграм будзе пустая картка, нават калі здымкі экрана дазволены</string>
+    <string name="conn_log">Журнал падключэння</string>
+    <string name="log_empty">Пакуль пуста. Падключыцеся, і тут з’явяцца ўсе крокі. Пароляў і ключоў у журнале няма, захоўваецца ён да закрыцця праграмы</string>
+    <string name="copy_log">Скапіяваць журнал</string>
+    <string name="disconnect_sure">Сеанс завершыцца, запушчаныя ў ім праграмы могуць спыніцца</string>
     <plurals name="active"><item quantity="one">%d актыўнае падключэнне</item><item quantity="few">%d актыўныя падключэнні</item><item quantity="many">%d актыўных падключэнняў</item><item quantity="other">%d актыўнага падключэння</item></plurals>
 </resources>

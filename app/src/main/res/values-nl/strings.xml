@@ -199,5 +199,11 @@
     <string name="dns_hint">Leeg: DNS van het systeem. IP-adressen gescheiden door komma’s: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">De DNS-servers kennen deze host niet</string>
     <string name="dns_no_answer">De DNS-servers antwoorden niet</string>
+    <string name="hide_recents">Voorbeeld in recente apps verbergen</string>
+    <string name="hide_recents_hint">In de lijst met recente apps verschijnt een lege kaart in plaats van het scherm, ook als schermafbeeldingen zijn toegestaan</string>
+    <string name="conn_log">Verbindingslogboek</string>
+    <string name="log_empty">Nog leeg. Maak verbinding en de stappen verschijnen hier. Het logboek bevat geen wachtwoorden of sleutels en blijft bewaard tot de app wordt gesloten</string>
+    <string name="copy_log">Logboek kopiëren</string>
+    <string name="disconnect_sure">De sessie wordt beëindigd en gestarte programma’s kunnen stoppen</string>
     <plurals name="active"><item quantity="one">%d actieve verbinding</item><item quantity="other">%d actieve verbindingen</item></plurals>
 </resources>

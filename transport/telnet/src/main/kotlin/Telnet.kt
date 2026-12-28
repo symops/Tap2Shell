@@ -11,13 +11,13 @@ object TelnetProvider : TransportProvider {
     override val protocol = Protocol.TELNET
     override fun create(spec: SessionSpec, env: TransportEnv): TerminalTransport {
         val e = requireNotNull(spec.endpoint)
-        return TelnetTransport(e.host, e.port, spec.termType, e.family, env.resolve)
+        return TelnetTransport(e.host, e.port, spec.termType, e.family, env.log, env.resolve)
     }
 }
 
-class TelnetTransport(private val host: String, private val port: Int, private val term: String, family: IpFamily = IpFamily.AUTO,
+class TelnetTransport(private val host: String, private val port: Int, private val term: String, family: IpFamily = IpFamily.AUTO, private val log: (String) -> Unit = {},
     resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }) : TerminalTransport {
-    private val dialer = Dialer(host, port, family, resolve)
+    private val dialer = Dialer(host, port, family, log, resolve)
     @Volatile private var connected: Socket? = null
     private val socket get() = connected ?: throw IOException("closed")
     private var out: OutputStream? = null
@@ -29,6 +29,7 @@ class TelnetTransport(private val host: String, private val port: Int, private v
 
     override fun start(size: PtySize, sink: TerminalTransport.Sink) {
         this.size = size
+        log("Telnet: $host port $port")
         val socket = dialer.connect(); connected = socket
         if (closed) { socket.close(); throw IOException("closed") }
         socket.tcpNoDelay = true

@@ -201,5 +201,11 @@
     <string name="dns_hint">Empty means the system DNS. IP addresses separated by commas: 1.1.1.1, 2606:4700:4700::1111</string>
     <string name="dns_not_found">The DNS servers do not know this host</string>
     <string name="dns_no_answer">The DNS servers do not answer</string>
+    <string name="hide_recents">Hide the preview in Recents</string>
+    <string name="hide_recents_hint">A blank card is shown instead of the screen in the list of recent apps, even if screenshots are allowed</string>
+    <string name="conn_log">Connection log</string>
+    <string name="log_empty">Nothing here yet. Connect, and the steps will appear here. The log contains no passwords or keys and is kept until the app is closed</string>
+    <string name="copy_log">Copy log</string>
+    <string name="disconnect_sure">The session will end, and programs started in it may stop</string>
     <plurals name="active"><item quantity="one">%d active connection</item><item quantity="other">%d active connections</item></plurals>
 </resources>
