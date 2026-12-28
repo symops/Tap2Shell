@@ -1,0 +1,85 @@
+package com.symo.tap2shell
+
+import android.util.Log
+import com.symo.tap2shell.transport.*
+import com.symo.tap2shell.transport.ssh.*
+import com.symo.tap2shell.transport.telnet.TelnetTransport
+import org.junit.*
+import org.junit.Assert.*
+import java.io.*
+import java.net.*
+
+/** Каждый протокол против каждой версии сервера. Ошибки собираются, чтобы один сервер не скрывал остальные. */
+class ProtocolMatrixTest {
+    @Before fun permissions() = grant()
+    private val old = setOf("lenny", "wheezy") // до OpenSSH 6.7 нет SHA-2 в подписи ssh-rsa и современных kex
+
+    private fun each(what: String, skip: Set<String> = emptySet(), f: (Server) -> Unit) {
+        servers.filter { it.name in skip }.forEach { Log.i("T2S", "$what ${it.name}: ПРОПУСК, сервер этого не умеет") }
+        val bad = servers.filter { it.name !in skip }.mapNotNull { s ->
+            val t = System.currentTimeMillis()
+            val e = runCatching { f(s) }.exceptionOrNull()
+            Log.i("T2S", "$what ${s.name}: ${if (e == null) "OK" else "FAIL $e"} ${System.currentTimeMillis() - t} мс")
+            e?.let { "${s.name}: ${it.message ?: it}" }
+        }
+        if (bad.isNotEmpty()) fail("$what\n" + bad.joinToString("\n"))
+    }
+    private fun ep(s: Server, off: Int = 0, c: Credentials = Credentials(USER, PASS), legacy: Boolean = s.name in old, via: Endpoint? = null) = Endpoint(HOST, s.base + off, c, via, legacy)
+
+    private fun shellCheck(e: Endpoint) {
+        val t = SshTransport(SessionSpec(Protocol.SSH, e), Answers().env); val p = Probe(t).start(91, 33)
+        p.type("stty size; echo \$TERM-\$((6*7))\n"); p.expect("33 91"); p.expect("xterm-256color-42")
+        t.resize(PtySize(120, 40)); Thread.sleep(200); p.type("stty size\n"); p.expect("40 120")
+        p.type("exit 3\n"); assertEquals(3 to null, p.closed.get(10, java.util.concurrent.TimeUnit.SECONDS))
+    }
+    @Test fun openSshPassword() = each("OpenSSH/пароль") { shellCheck(ep(it)) }
+    @Test fun openSshRsaKey() = each("OpenSSH/RSA") { shellCheck(ep(it, c = Credentials(USER, privateKey = key("rsa")))) }
+    @Test fun openSshEd25519() = each("OpenSSH/ED25519", old) { shellCheck(ep(it, c = Credentials(USER, privateKey = key("ed")))) }
+    @Test fun dropbearPassword() = each("Dropbear") { shellCheck(ep(it, 1, legacy = it.name in old + "jessie")) }
+
+    @Test fun legacyIsRefusedByDefault() = servers.filter { it.name == "lenny" }.forEach { s ->
+        val e = assertThrows(IOException::class.java) { SshLink(ep(s, legacy = false), Answers().env).use { it.connect() } }
+        assertTrue(e.message, e.message!!.contains("negotiation", true))
+    }
+    @Test fun ssh1IsRefusedClearly() = servers.filter { it.name in old }.forEach { s ->
+        val t = System.currentTimeMillis()
+        val e = assertThrows(IOException::class.java) { SshLink(ep(s, 3), Answers().env).use { it.connect() } }
+        Log.i("T2S", "SSH-1 ${s.name}: ${e.message}"); assertTrue(e.message, "SSH-1" in e.message!!); assertTrue(System.currentTimeMillis() - t < 10_000)
+    }
+    @Test fun wrongPasswordEnds() { val a = Answers("wrong"); assertThrows(IOException::class.java) { SshLink(ep(servers.last(), c = Credentials(USER, "bad")), a.env).use { it.connect() } }; assertTrue(a.asked.isNotEmpty()) }
+
+    @Test fun sftp() = each("SFTP") { s ->
+        SshLink(ep(s), Answers().env).use { l -> l.connect(); l.sftp().use { f ->
+            val d = f.join(f.home(), "t2s тест"); f.list(f.home()).find { it.path == d }?.let(f::delete); f.mkdir(d)
+            val data = ByteArray(1_500_000) { (it * 7).toByte() }
+            f.upload(data.inputStream(), f.join(d, "a.bin")) { true }; val o = ByteArrayOutputStream(); f.download(f.join(d, "a.bin"), o) { true }
+            assertArrayEquals(data, o.toByteArray()); assertEquals(1_500_000L, f.list(d).single().size); f.delete(f.list(f.home()).first { it.path == d })
+        } }
+    }
+    @Test fun forwardsAndJump() = each("Пробросы") { s ->
+        SshLink(ep(s), Answers().env).use { l ->
+            l.connect()
+            fun free() = ServerSocket(0).use { it.localPort }
+            fun banner(k: Socket) = k.use { it.soTimeout = 10_000; val b = BufferedReader(InputStreamReader(it.getInputStream())).readLine(); assertTrue(b, b.startsWith("SSH-")) }
+            val a = free(); l.forward(ForwardSpec(ForwardMode.LOCAL, a, "127.0.0.1", 22)); banner(Socket("127.0.0.1", a))
+            val c = free(); l.forward(ForwardSpec(ForwardMode.SOCKS, c)); banner(Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", c))).apply { connect(InetSocketAddress.createUnresolved("localhost", 22), 10_000) })
+        }
+        // Через узел к нему же: вложенное шифрование
+        SshLink(Endpoint("127.0.0.1", 22, Credentials(USER, PASS), ep(s), s.name in old), Answers().env).use { it.connect(); assertEquals("ok", it.exec("echo ok", 5000).trim()) }
+    }
+    @Test fun telnet() = each("Telnet") { s ->
+        val t = TelnetTransport(HOST, s.base + 2, "xterm-256color"); val p = Probe(t).start(97, 31)
+        try { p.expect("login:", 40_000); p.type("$USER\r"); p.expect("assword"); Thread.sleep(300); p.type("$PASS\r"); p.expect("$", 20_000)
+            p.type("stty size; echo \$TERM-\$((6*7))\r"); p.expect("31 97"); p.expect("xterm-256color-42") } finally { t.close() }
+    }
+    @Test fun mosh() = each("Mosh", setOf("lenny")) { s -> // Mosh появился в 2012 году
+        val spec = SessionSpec(Protocol.MOSH, ep(s), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8")
+        val t = app.providers.getValue(Protocol.MOSH).create(spec, Answers().env); val p = Probe(t).start(88, 30)
+        try { p.type("stty size; echo m-\$((6*7))\n"); p.expect("30 88"); p.expect("m-42"); t.resize(PtySize(70, 20)); Thread.sleep(500); p.type("clear; stty size\n"); p.expect("20 70")
+            p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { t.close() }
+    }
+    @Test fun localShell() {
+        val t = app.providers.getValue(Protocol.LOCAL).create(SessionSpec(Protocol.LOCAL), Answers().env); val p = Probe(t).start(77, 22)
+        p.type("echo \$LINES \$COLUMNS; echo \$((6*7))-\$HOME\n"); p.expect("22 77"); p.expect("42-" + app.filesDir); p.type("exit 5\n"); assertEquals(5 to null, p.closed.get(10, java.util.concurrent.TimeUnit.SECONDS))
+    }
+}

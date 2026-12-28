@@ -1,0 +1,184 @@
+package com.symo.tap2shell
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
+import com.symo.tap2shell.data.*
+import com.symo.tap2shell.transport.*
+import com.symo.tap2shell.transport.ssh.SftpClient
+import com.symo.tap2shell.transport.ssh.SshLink
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.io.IOException
+
+enum class State { CONNECTING, CONNECTED, CLOSED }
+
+class LiveSession(val id: Long, val title: String, val connection: Connection?, val snippet: String?) : TerminalSessionClient, TerminalSession.StateListener, Reconnecting.Events {
+    val state = MutableStateFlow(State.CONNECTING)
+    lateinit var terminal: TerminalSession
+    /** Экран, показывающий сессию сейчас. */
+    var host: com.termux.view.TerminalHost? = null
+    val view get() = host?.terminal
+
+    override fun onConnected() {
+        state.value = State.CONNECTED
+        if (!snippet.isNullOrBlank()) send(snippet)
+    }
+    private fun note(id: Int) = "\r\n\u001b[0;33m[" + app.getString(id) + "]\u001b[0m\r\n"
+    override fun lost(): String { onMain { state.value = State.CONNECTING }; return note(R.string.reconnecting) }
+    override fun greeting() = note(R.string.reconnected)
+    /** Новый вход — новая оболочка, поэтому «выполнить после входа» (например, tmux attach) срабатывает снова. */
+    override fun restored() = onMain { onConnected() }
+    private fun onMain(f: () -> Unit) { app.scope.launch(Dispatchers.Main) { if (state.value != State.CLOSED) f() } }
+    /** Текст сниппета: каждая строка завершается Enter. */
+    fun send(text: String) = (host?.scrollToBottom() ?: Unit).let { terminal.write(text.trimEnd('\n', '\r').replace("\r\n", "\n").replace('\n', '\r') + "\r") }
+
+    override fun onClosed(exitCode: Int, error: String?) {
+        state.value = State.CLOSED
+        terminal.print("\r\n\u001b[0;33m[" + when {
+            error != null -> app.getString(R.string.session_error, localized(error))
+            exitCode != 0 -> app.getString(R.string.session_exit, exitCode)
+            else -> app.getString(R.string.session_closed)
+        } + "]\u001b[0m\r\n")
+        app.sessions.changed()
+    }
+    override fun onTextChanged(s: TerminalSession) { host?.onScreenUpdated() }
+    override fun onTitleChanged(s: TerminalSession) {}
+    override fun onSessionFinished(s: TerminalSession) {}
+    override fun onCopyTextToClipboard(s: TerminalSession, text: String?) {
+        // OSC 52 приходит с сервера: принимаем, только пока сессия на экране.
+        if (text != null && view != null) app.getSystemService<ClipboardManager>()?.setPrimaryClip(ClipData.newPlainText("terminal", text))
+    }
+    override fun onPasteTextFromClipboard(s: TerminalSession?) = paste()
+    fun paste() {
+        host?.scrollToBottom()
+        val t = app.getSystemService<ClipboardManager>()?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString()
+        if (!t.isNullOrEmpty()) terminal.emulator?.paste(t)
+    }
+    override fun onBell(s: TerminalSession) {
+        if (app.settings.prefs.value.bell && view != null) app.getSystemService<Vibrator>()?.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+    override fun onColorsChanged(s: TerminalSession) { view?.let { it.setBackgroundColor(it.mEmulator?.mColors?.mCurrentColors?.get(257) ?: return); it.invalidate() } }
+    override fun onTerminalCursorStateChange(state: Boolean) {}
+    override fun setTerminalShellPid(s: TerminalSession, pid: Int) {}
+    override fun getTerminalCursorStyle(): Int? = null
+    override fun logError(t: String?, m: String?) { Log.e(t, m.orEmpty()) }
+    override fun logWarn(t: String?, m: String?) { Log.w(t, m.orEmpty()) }
+    // Отладочные сообщения эмулятора могут содержать вводимый текст — в журнал их не пишем.
+    override fun logInfo(t: String?, m: String?) {}
+    override fun logDebug(t: String?, m: String?) {}
+    override fun logVerbose(t: String?, m: String?) {}
+    override fun logStackTraceWithMessage(t: String?, m: String?, e: Exception?) { Log.w(t, m, e) }
+    override fun logStackTrace(t: String?, e: Exception?) { Log.w(t, e) }
+    override fun hasLogLevelDebug() = false
+    override fun hasLogLevelVerbose() = false
+}
+
+class LiveForward(val forward: PortForward) { val state = MutableStateFlow(State.CONNECTING); var link: SshLink? = null; var job: Job? = null }
+
+class LiveSftp(val connection: Connection) { var link: SshLink? = null; var client: SftpClient? = null }
+
+/** Все живые соединения приложения. Вызывать из главного потока. */
+class Sessions(private val app: App) {
+    val terminals = MutableStateFlow<List<LiveSession>>(emptyList())
+    val forwards = MutableStateFlow<Map<Long, LiveForward>>(emptyMap())
+    val files = MutableStateFlow<List<LiveSftp>>(emptyList())
+    val errors = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private var nextId = 1L
+    private val hostKeys by lazy { RoomHostKeys(app.dao) }
+
+    val activeCount get() = terminals.value.count { it.state.value != State.CLOSED } + forwards.value.size + files.value.size
+
+    private fun env(owner: Any) = TransportEnv(app.prompts.prompter(owner), hostKeys)
+
+    suspend fun endpoint(c: Connection, seen: Set<Long> = emptySet()): Endpoint = withContext(Dispatchers.IO) {
+        if (c.id != 0L && c.id in seen) throw IOException(app.getString(R.string.via_loop))
+        val i = c.identityId?.let { app.dao.identity(it) }
+        val cred = try { Credentials(i?.username, Vault.openText(i?.password), i?.privateKey?.let(Vault::open), Vault.openText(i?.passphrase)) }
+            catch (e: java.security.GeneralSecurityException) { throw IOException(app.getString(R.string.vault_error), e) }
+        val via = c.viaId?.takeIf { c.type == Protocol.SSH || c.type == Protocol.MOSH }?.let { app.dao.connection(it) ?: throw IOException("via") }
+        Endpoint(c.host, c.port, cred, via?.let { endpoint(it, seen + c.id) }, c.legacyAlgorithms)
+    }
+
+    /** [quickUser] задан для подключений, которых нет в списке. */
+    suspend fun open(c: Connection, quickUser: String? = null): LiveSession {
+        val e = if (c.type == Protocol.LOCAL) null else endpoint(c).let { if (quickUser == null) it else Endpoint(it.host, it.port, Credentials(quickUser)) }
+        val snippet = c.snippetId?.takeIf { c.type != Protocol.TELNET }?.let { app.dao.snippet(it)?.content }
+        val s = LiveSession(nextId++, c.title, c, snippet)
+        val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding)
+        val provider = app.providers.getValue(c.type)
+        val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s)) else {
+            val prompter = Remembering(app.prompts.prompter(s))
+            Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, TransportEnv(prompter, hostKeys)) }
+        }
+        s.terminal = TerminalSession(transport, app.settings.prefs.value.scrollback, s, s)
+        terminals.update { it + s }; changed()
+        if (c.id != 0L) { app.dao.touch(c.id, System.currentTimeMillis()); ConnectionsWidget.refresh(app) }
+        return s
+    }
+
+    fun close(s: LiveSession) {
+        app.prompts.cancel(s); s.host = null; s.terminal.finishIfRunning()
+        terminals.update { it - s }; changed()
+    }
+
+    fun startForward(f: PortForward) {
+        if (f.id in forwards.value) return
+        val live = LiveForward(f)
+        forwards.update { it + (f.id to live) }; changed()
+        live.job = app.scope.launch {
+            val prompter = Remembering(app.prompts.prompter(live)); var attempt = 0; var worked = false
+            fun again() = app.settings.prefs.value.reconnect && attempt < Backoff.LIMIT
+            try {
+                val e = endpoint(app.dao.connection(f.connectionId) ?: return@launch)
+                while (true) {
+                    prompter.again(); val link = SshLink(e, TransportEnv(prompter, hostKeys)); live.link = link
+                    try {
+                        withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.forward(ForwardSpec(f.mode, f.localPort, f.host, f.remotePort)) } }
+                        live.state.value = State.CONNECTED; val since = SystemClock.elapsedRealtime()
+                        if (!worked && f.openInBrowser && f.mode == ForwardMode.LOCAL && MainActivity.visible)
+                            runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${f.localPort}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        worked = true; var seen = app.network.changes
+                        while (link.isConnected) { delay(1000); if (app.network.changes != seen) { seen = app.network.changes; if (withContext(Dispatchers.IO) { link.orphaned }) break } }
+                        if (SystemClock.elapsedRealtime() - since > Backoff.STABLE_MS) attempt = 0
+                        if (!again()) { errors.tryEmit(app.getString(R.string.forward_lost, f.name.ifBlank { f.localPort.toString() })); return@launch }
+                    } catch (x: CancellationException) { throw x
+                    } catch (x: Exception) { if (!worked || x is PermanentError || !again()) throw x }
+                    // Закрываем до новой попытки: иначе прежний порт ещё занят.
+                    withContext(NonCancellable + Dispatchers.IO) { link.close() }
+                    live.state.value = State.CONNECTING; app.network.pause(Backoff.delayMs(attempt++))
+                }
+            } catch (x: CancellationException) { throw x
+            } catch (x: Exception) { errors.tryEmit(localized(x.message ?: x.toString()))
+            } finally { live.link?.let { l -> Thread(l::close).start() }; forwards.update { it - f.id }; changed() }
+        }
+    }
+    fun stopForward(id: Long) { forwards.value[id]?.let { l -> app.prompts.cancel(l); l.link?.let { Thread(it::close).start() }; l.job?.cancel() } }
+
+    suspend fun openSftp(c: Connection): LiveSftp {
+        val s = LiveSftp(c); files.update { it + s }; changed()
+        try {
+            val link = SshLink(endpoint(c), env(s)); s.link = link
+            s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.sftp() } }
+            return s
+        } catch (e: Exception) { closeSftp(s); throw e }
+    }
+    fun closeSftp(s: LiveSftp) { app.prompts.cancel(s); s.link?.let { Thread(it::close).start() }; files.update { it - s }; changed() }
+
+    fun closeAll() { terminals.value.forEach(::close); forwards.value.keys.forEach(::stopForward); files.value.forEach(::closeSftp) }
+
+    /** Сервис нужен ровно пока есть живые соединения. */
+    fun changed() {
+        val i = Intent(app, SessionService::class.java)
+        if (activeCount > 0) runCatching { ContextCompat.startForegroundService(app, i) }.onFailure { Log.w("Sessions", it) } else app.stopService(i)
+    }
+}

@@ -1,0 +1,355 @@
+package com.symo.tap2shell
+
+import android.content.Intent
+import android.graphics.Color
+import android.view.KeyEvent
+import android.view.WindowInsets
+import androidx.test.uiautomator.*
+import com.symo.tap2shell.data.*
+import com.symo.tap2shell.transport.Protocol
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.Assert.*
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+
+class UiTest {
+    private val d = UiDevice.getInstance(inst); private val pkg get() = app.packageName
+    private fun s(id: Int) = app.getString(id)
+    private fun find(by: BySelector, ms: Long = 10_000): UiObject2 = d.wait(Until.findObject(by), ms) ?: throw AssertionError("нет на экране: $by")
+    private fun tap(id: Int) { runCatching { find(By.text(s(id)), 1500) }.getOrElse { find(By.desc(s(id))) }.click() }
+    private val live get() = app.sessions.terminals.value.last()
+    private fun screen(l: LiveSession = live) = onMain { l.terminal.emulator?.screen?.transcriptText.orEmpty() }
+    private fun type(t: String) = onMain { live.terminal.write(t) }
+    private fun bounds() = onMain { android.graphics.Rect().also { r -> val p = IntArray(2); live.host!!.getLocationOnScreen(p); r.set(p[0], p[1], p[0] + live.host!!.width, p[1] + live.host!!.height) } }
+    private fun imeShown() = onMain { androidx.core.view.ViewCompat.getRootWindowInsets(live.host!!)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
+
+    /** При сбое сохраняет снимок и дерево окна в /sdcard/Android/data/<пакет>/files. */
+    @get:Rule val onFailure = object : org.junit.rules.TestWatcher() {
+        override fun failed(e: Throwable, t: org.junit.runner.Description) { runCatching { onMain { app.settings.update { it.copy(blockScreenshots = false, hideFromAccessibility = false) } }; Thread.sleep(800); val dir = app.getExternalFilesDir(null)!!; d.takeScreenshot(java.io.File(dir, t.methodName + ".png")); d.dumpWindowHierarchy(java.io.File(dir, t.methodName + ".xml")) } }
+    }
+    private fun field(id: Int, v: String) { find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(id)))).text = v }
+    /** Точные по времени касания: UiDevice между жестами ждёт «покоя». */
+    private fun touch(x: Int, y1: Int, y2: Int, steps: Int) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        fun ev(a: Int, y: Float) = android.view.MotionEvent.obtain(t0, android.os.SystemClock.uptimeMillis(), a, x.toFloat(), y, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }.let { ui.injectInputEvent(it, false); it.recycle() }
+        ev(0, y1.toFloat()); for (i in 1..steps) { Thread.sleep(8); ev(2, y1 + (y2 - y1) * i / steps.toFloat()) }; Thread.sleep(8); ev(1, y2.toFloat())
+    }
+    @Before fun start() {
+        Configurator.getInstance().waitForIdleTimeout = 300; Configurator.getInstance().uiAutomationFlags = android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES
+        grant(); d.wakeUp(); shell("wm dismiss-keyguard")
+        onMain { app.sessions.closeAll(); app.settings.setPin(null); if (android.os.Build.VERSION.SDK_INT >= 33) app.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList(); app.settings.update { Prefs(hideFromAccessibility = false, topBar = true) }; app.lock.locked.value = false; MainActivity.pending.value = null }
+        app.deleteAll()
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); assertNotNull("приложение не появилось", d.wait(Until.findObject(By.pkg(pkg)), 60_000))
+        find(By.text("Tap2Shell"))
+    }
+    private fun openLocal() { find(By.desc(s(R.string.local_shell))).click(); waitFor("оболочка") { app.sessions.terminals.value.isNotEmpty() && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") } }
+
+    @Test fun createConnectionByHandAndLogIn() {
+        find(By.desc(s(R.string.add))).click()
+        field(R.string.name, "bench"); field(R.string.address, HOST); field(R.string.port, "${servers.last().base}")
+        find(By.desc(s(R.string.save))).click(); find(By.desc(s(R.string.local_shell))); d.wait(Until.gone(By.desc(s(R.string.save))), 5000); find(By.text("bench")).click()
+        field(R.string.username, USER); tap(R.string.ok)
+        find(By.text(s(R.string.new_host))); tap(R.string.trust)
+        find(By.text("$USER@$HOST")); field(R.string.password, PASS); tap(R.string.ok)
+        waitFor("вход") { live.state.value == State.CONNECTED && screen().contains("$") }
+        type("echo r-$((40 + 2))\r"); waitFor("ответ") { screen().contains("r-42") }
+        type("exit\r"); waitFor("закрытие") { live.state.value == State.CLOSED }; assertTrue(screen().contains(s(R.string.session_closed)))
+    }
+
+    /** Клавиатура не открывается сама ни при запуске, ни при возврате из терминала. */
+    @Test fun keyboardStaysHiddenUntilAsked() {
+        fun shown() = shell("dumpsys input_method").contains("mInputShown=true")
+        Thread.sleep(2000); assertFalse("открылась при запуске", shown())
+        openLocal(); Thread.sleep(1500); assertFalse("открылась в терминале", shown())
+        find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.add))); Thread.sleep(1500); assertFalse("открылась после возврата", shown())
+        find(By.clazz("android.widget.EditText")).click(); waitFor("клавиатура по нажатию") { shown() }
+        d.pressBack(); waitFor("клавиатура скрыта") { !shown() }
+    }
+
+    /** Поворот пересоздаёт размеры, но не сеанс; два сеанса не путают ввод. */
+    @Test fun rotationAndTwoSessions() {
+        openLocal(); val first = live; type("echo one-$((1 + 1)); X=first\r"); waitFor("первый") { screen(first).contains("\none-2") }
+        val cols = onMain { first.terminal.emulator!!.mColumns }
+        try {
+            d.setOrientationLeft(); waitFor("ширина после поворота") { onMain { first.terminal.emulator!!.mColumns } > cols }
+            assertEquals(State.CONNECTED, first.state.value); assertTrue("вывод сохранился", screen(first).contains("one-2"))
+        } finally { d.setOrientationNatural() }
+        waitFor("ширина вернулась") { onMain { first.terminal.emulator!!.mColumns } == cols }; d.unfreezeRotation()
+        find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.local_shell))).click()
+        waitFor("второй сеанс") { app.sessions.terminals.value.size == 2 && live !== first && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") }
+        type("echo [\$X]\r"); waitFor("второй независим") { screen().contains("\n[]") }
+        onMain { first.terminal.write("echo [\$X]\r") }; waitFor("первый жив") { screen(first).contains("\n[first]") }; assertFalse(screen().contains("[first]"))
+    }
+
+    /** Подмена сервера: приложение обязано предупредить и не отправить пароль без согласия. */
+    @Test fun changedHostKeyWarns() {
+        fun connect() { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ssh://$USER@$HOST:${servers.last().base}"), app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); tap(R.string.connect) }
+        connect(); find(By.text(s(R.string.new_host))); tap(R.string.trust); field(R.string.password, PASS); tap(R.string.ok); waitFor("вход") { live.state.value == State.CONNECTED }
+        val good = runBlocking { app.dao.hosts().first() }.also { assertTrue("ключ сохранён", it.isNotEmpty()) }
+        fun flipped(k: String) = java.util.Base64.getDecoder().decode(k).let { it[it.size - 1] = (it.last() + 1).toByte(); java.util.Base64.getEncoder().encodeToString(it) }
+        for (broken in listOf(false, true)) { // подменённый ключ и нечитаемая запись
+        good.forEach { app.dao.save(it.copy(keyBase64 = if (broken) "AAAA" else flipped(it.keyBase64), fingerprint = "SHA256:old")) }
+        onMain { app.sessions.closeAll() }; find(By.desc(s(R.string.local_shell))); connect()
+        find(By.text(s(R.string.key_changed))); assertNull("пароль не должен запрашиваться", d.findObject(By.text(s(R.string.password)))); tap(R.string.cancel)
+        waitFor("отказ") { live.state.value == State.CLOSED }; assertEquals("SHA256:old", runBlocking { app.dao.hosts().first() }.first().fingerprint)
+        }
+    }
+
+    /** Баг оригинала №1: при пролистывании сама открывалась клавиатура. */
+    @Test fun scrollingNeverOpensKeyboard() {
+        openLocal(); type("i=0; while [ \$i -lt 1500 ]; do echo line \$i; i=\$((i+1)); done\r"); waitFor("вывод") { screen().contains("line 1499") }
+        val r = bounds(); val x = r.centerX()
+        assertFalse(imeShown())
+        repeat(12) { i ->
+            touch(x, r.top + 200, r.bottom - 200, 8) // быстрый взмах с инерцией…
+            Thread.sleep(20L + i * 15); touch(x, r.centerY(), r.centerY(), 1) // …и остановка касанием
+            Thread.sleep(500); assertFalse("взмах $i открыл клавиатуру", imeShown())
+        }
+        // Край истории: экран уже не движется, но касание между взмахами всё равно не нажатие.
+        onMain { live.view!!.run { setTopRow(-mEmulator.screen.activeTranscriptRows); invalidate() } }; Thread.sleep(500)
+        repeat(8) { i ->
+            touch(x, r.top + 200, r.bottom - 200, 8); Thread.sleep(20L + i * 25); touch(x, r.centerY(), r.centerY(), 1)
+            Thread.sleep(500); assertFalse("взмах $i у края открыл клавиатуру", imeShown())
+        }
+        assertTrue("история не прокрутилась", onMain { live.view!!.topRow } < 0)
+        // Обычные касания: одиночное, двойное, в разных местах
+        for (y in listOf(r.top + 60, r.centerY(), r.bottom - 60)) { Thread.sleep(700); d.click(x, y); Thread.sleep(700); assertFalse("касание открыло клавиатуру", imeShown()) }
+        d.click(x, r.centerY()); d.click(x, r.centerY()); Thread.sleep(800); assertFalse("двойное касание открыло клавиатуру", imeShown())
+        find(By.desc(s(R.string.keyboard))).click(); waitFor("клавиатура по значку") { imeShown() }
+        d.click(x, r.top + 100); Thread.sleep(800); assertTrue("касание закрыло клавиатуру", imeShown())
+        find(By.desc(s(R.string.keyboard))).click(); waitFor("значок скрывает") { !imeShown() }
+        repeat(6) { d.swipe(x, r.centerY() + 200, x, r.centerY() - 200, 12); Thread.sleep(400); assertFalse(imeShown()) }
+    }
+
+    private fun openSsh(base: Int = servers.last().base): LiveSession {
+        runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "bench", host = HOST, port = base, identityId = i)) }
+        find(By.text("bench")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust)
+        waitFor("вход", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; return live
+    }
+
+    /** Обрыв: тот же сеанс на экране, история цела, пароль не спрошен, режимы vim сброшены. */
+    @Test fun sshReconnectsAfterDrop() {
+        val l = openSsh(); type("echo before-$((40 + 2))\r"); waitFor("вывод") { screen().contains("before-42") }
+        type("printf '\\033[?1049h\\033[?1000h\\033[2;5rVIM'; kill -9 \$PPID\r"); waitFor("обрыв замечен") { screen().contains(s(R.string.reconnecting)) }
+        waitFor("переподключение", 40_000) { l.state.value == State.CONNECTED && screen().contains(s(R.string.reconnected)) }
+        assertSame(l, live); assertTrue("история пропала", screen().contains("before-42")); assertTrue(app.prompts.queue.value.isEmpty()); assertFalse("мышь осталась включена", onMain { l.terminal.emulator!!.isMouseTrackingActive })
+        Thread.sleep(500); type("echo after-$((50 + 1))\r"); waitFor("новая оболочка") { screen().contains("after-51") }
+        // Штатный выход обрывом не считается
+        type("exit\r"); waitFor("закрытие") { l.state.value == State.CLOSED }; assertTrue(screen().contains(s(R.string.session_closed)))
+    }
+    @Test fun reconnectCanBeTurnedOff() {
+        onMain { app.settings.update { it.copy(reconnect = false) } }; val l = openSsh(); type("kill -9 \$PPID\r"); waitFor("закрытие") { l.state.value == State.CLOSED }; assertFalse(screen().contains(s(R.string.reconnecting)))
+    }
+    @Test fun forwardReconnectsAfterDrop() {
+        val l = openSsh(); val c = runBlocking { app.dao.allConnections().first() }; val f = runBlocking { app.dao.forward(app.dao.save(PortForward(name = "f", connectionId = c.id, localPort = 18022, host = "127.0.0.1", remotePort = 22)))!! }
+        fun banner() = runCatching { java.net.Socket("127.0.0.1", 18022).use { it.soTimeout = 3000; it.getInputStream().bufferedReader().readLine() } }.getOrNull().orEmpty()
+        onMain { app.sessions.startForward(f) }; waitFor("проброс") { banner().startsWith("SSH-2.0") }
+        // Рвём соединение проброса, но не сам терминал
+        type("for p in \$(pgrep -u $USER sshd); do [ \$p = \$PPID ] || kill -9 \$p; done\r"); waitFor("обрыв") { app.sessions.forwards.value[f.id]?.state?.value != State.CONNECTED }
+        waitFor("проброс вернулся", 40_000) { app.sessions.forwards.value[f.id]?.state?.value == State.CONNECTED && banner().startsWith("SSH-2.0") }; assertEquals(State.CONNECTED, l.state.value)
+        onMain { app.sessions.stopForward(f.id) }; waitFor("остановлен") { app.sessions.forwards.value.isEmpty() }
+    }
+    /** Без сети попыток нет, с появлением сети связь возвращается сама. */
+    @Test fun sshSurvivesAirplaneMode() {
+        Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 30); val l = openSsh(); type("echo before-$((40 + 2))\r"); waitFor("вывод") { screen().contains("before-42") }
+        try {
+            shell("cmd connectivity airplane-mode enable"); waitFor("сеть пропала") { !app.network.online }; waitFor("обрыв замечен сразу, а не по тайм-ауту", 15_000) { l.state.value == State.CONNECTING && screen().contains(s(R.string.reconnecting)) }
+            Thread.sleep(3000); assertEquals(State.CONNECTING, l.state.value)
+        } finally { shell("cmd connectivity airplane-mode disable") }
+        waitFor("переподключение", 90_000) { l.state.value == State.CONNECTED }; Thread.sleep(500); type("echo after-$((50 + 1))\r"); waitFor("новая оболочка") { screen().contains("after-51") }; assertTrue(screen().contains("before-42"))
+    }
+
+    @Test fun searchInHistory() {
+        openLocal(); type("seq 1 300 | sed 's/^/Line-/'; echo end-$((40 + 2))\r"); waitFor("вывод") { screen().contains("end-42") }
+        find(By.desc(s(R.string.search))).click(); val box = find(By.clazz("android.widget.EditText")); fun top() = onMain { live.view!!.topRow }
+        fun found() = onMain { live.host!!.foundIndex to live.host!!.foundCount }
+        // Без учёта регистра: 30 и 300, выбрано ближайшее к низу
+        box.text = "line-30"; waitFor("найдено: ${found()}") { found() == 1 to 2 }; find(By.text("2/2")); assertEquals(0, top())
+        find(By.desc(s(R.string.previous))).click(); waitFor("выше") { found().first == 0 && top() < -200 }; find(By.text("1/2"))
+        fun seen() = onMain { val t = live.view!!.topRow; val m = live.terminal.emulator!!; m.screen.getSelectedText(0, t, m.mColumns, t + m.mRows - 1) }.lines().contains("Line-30")
+        waitFor("совпадение на экране") { seen() }
+        // Клавиатура меняет высоту и номера строк, но выбранное совпадение остаётся на виду
+        repeat(2) { val shown = imeShown(); find(By.pkg(pkg).desc(s(R.string.keyboard))).click(); waitFor("клавиатура переключилась") { imeShown() != shown }; Thread.sleep(700); assertTrue("совпадение ушло с экрана", seen()); assertEquals(0 to 2, found()) }
+        find(By.desc(s(R.string.next))).click(); waitFor("ниже") { found().first == 1 }
+        // Слово, разорванное переносом строки, и новый вывод во время поиска
+        val cols = onMain { live.terminal.emulator!!.mColumns }; type("clear; printf '%${cols - 3}s' x; echo needle\r"); box.text = "needle"; waitFor("через перенос") { found().second >= 1 }
+        val n = found().second; type("echo NEEDLE\r"); waitFor("новый вывод подхвачен") { found().second >= n + 1 }
+        box.text = "нет-такого"; waitFor("пусто") { found() == -1 to 0 }
+        find(By.desc(s(R.string.cancel))).click(); find(By.desc(s(R.string.paste))); waitFor("клавиатура убрана") { !imeShown() }; assertEquals(0, found().second)
+        shell("input text echo%sback"); waitFor("ввод снова в терминале") { screen().contains("echo back") }
+    }
+
+    @Test fun keysCanBeCustomized() {
+        find(By.desc(s(R.string.settings))).click()
+        fun scrollTo(t: String) { repeat(15) { if (!d.hasObject(By.text(t))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }; find(By.text(t)) }
+        scrollTo(s(R.string.edit_keys)); find(By.text(s(R.string.edit_keys))).click()
+        find(By.text("Home")).click(); find(By.text(s(R.string.delete))).click(); waitFor("удалена") { "HOME" !in KeyLayout.parse(app.settings.prefs.value.keys)[0] }
+        find(By.desc(s(R.string.add_key) + " 1")).click(); find(By.text("~")).click(); waitFor("добавлена") { KeyLayout.parse(app.settings.prefs.value.keys)[0].last() == KeyLayout.text("~") }
+        find(By.text("~")).click(); find(By.text(s(R.string.other_row))).click(); waitFor("перенесена") { KeyLayout.parse(app.settings.prefs.value.keys)[1].last() == KeyLayout.text("~") }
+        find(By.text("~")).click(); find(By.text(s(R.string.move_left))).click(); waitFor("сдвинута") { KeyLayout.parse(app.settings.prefs.value.keys)[1].takeLast(2) == listOf(KeyLayout.text("~"), "KBD") }
+        find(By.desc(s(R.string.add_key) + " 1")).click(); find(By.clazz("android.widget.EditText")).text = "echo own %+1"; find(By.text(s(R.string.add))).click(); find(By.text("echo own %+1"))
+        find(By.desc(s(R.string.back))).click(); find(By.text(s(R.string.settings))); find(By.desc(s(R.string.back))).click(); openLocal()
+        find(By.text("echo own %+1")).click(); waitFor("свой текст") { screen().contains("echo own %+1") }; find(By.text("~")).click(); waitFor("символ") { screen().contains("%+1~") }; assertFalse(d.hasObject(By.text("Home")))
+        // Значок клавиатуры убран с панели — он обязан появиться сверху, иначе клавиатуру не открыть
+        onMain { app.settings.update { it.copy(keys = "ESC") } }; waitFor("значок сверху") { d.findObjects(By.desc(s(R.string.keyboard))).size == 1 }; find(By.desc(s(R.string.keyboard))).click(); waitFor("клавиатура") { imeShown() }
+        onMain { app.settings.update { it.copy(keys = "") } }; waitFor("пустая панель не мешает") { !d.hasObject(By.text("Esc")) }
+    }
+
+    /** Весь путь руками, через системный выбор файла. */
+    @Test fun backupThroughSystemPicker() {
+        runBlocking { app.dao.save(Connection(name = "moved", host = "h")) }; shell("rm -f /sdcard/Download/tap2shell-*.t2s")
+        fun menu(t: String) { find(By.desc(s(R.string.settings))).click(); repeat(15) { if (!d.hasObject(By.text(t))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }; find(By.text(t)).click() }
+        menu(s(R.string.export_file)); val save = By.text(s(R.string.save))
+        field(R.string.backup_password, "12345678"); field(R.string.repeat_password, "12345679"); assertFalse("разные пароли", find(By.clickable(true).hasDescendant(save)).isEnabled)
+        field(R.string.repeat_password, "12345678"); find(save).click()
+        val ok = find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000); ok.click()
+        waitFor("файл записан") { shell("ls /sdcard/Download").contains(".t2s") && shell("ls -s /sdcard/Download").lines().any { it.contains(".t2s") && !it.trim().startsWith("0 ") } }
+        find(By.text(s(R.string.settings))); find(By.desc(s(R.string.back))).click(); runBlocking { app.dao.clearConnections() }
+        menu(s(R.string.import_file)); find(By.text(java.util.regex.Pattern.compile("tap2shell-.*t2s")), 20_000).click()
+        find(By.text(s(R.string.backup_password))); field(R.string.backup_password, "wrong-one"); tap(R.string.ok); find(By.text(s(R.string.backup_bad)), 20_000)
+        field(R.string.backup_password, "12345678"); waitFor("ошибка убрана") { !d.hasObject(By.text(s(R.string.backup_bad))) }; Thread.sleep(500); tap(R.string.ok); find(By.text(app.getString(R.string.backup_contents, 1, 0, 0, 0)), 20_000); tap(R.string.ok)
+        waitFor("подключение вернулось") { runBlocking { app.dao.allConnections() }.any { it.name == "moved" } }; shell("rm -f /sdcard/Download/tap2shell-*.t2s")
+    }
+
+    /** Верхняя панель скрыта по умолчанию; даже без обеих панелей всё остаётся доступным, а касание не открывает клавиатуру. */
+    @Test fun hiddenBarsKeepEverythingReachable() {
+        assertFalse("по умолчанию скрыта", Prefs().topBar); val menu = By.pkg(pkg).desc(s(R.string.more)); val kb = By.pkg(pkg).desc(s(R.string.keyboard))
+        onMain { app.settings.update { it.copy(topBar = false) } }; openLocal(); assertFalse(d.hasObject(By.pkg(pkg).desc(s(R.string.disconnect))))
+        waitFor("кнопка гаснет сама") { !d.hasObject(menu) }; val r = bounds(); val x = r.centerX()
+        d.click(x, r.centerY()); find(menu); assertEquals("⌨ уже есть на панели", 1, d.findObjects(kb).size); Thread.sleep(700); assertFalse("касание открыло клавиатуру", imeShown()); assertEquals("терминал сдвинулся", r, bounds())
+        onMain { app.settings.update { it.copy(extraKeys = false) } }; waitFor("погасли обе") { !d.hasObject(menu) && !d.hasObject(kb) }
+        d.click(x, r.centerY()); Thread.sleep(500); assertFalse(imeShown()); find(kb).click(); waitFor("клавиатура по значку") { imeShown() }
+        d.click(x, r.top + 200); find(kb).click(); waitFor("скрыта тем же значком") { !imeShown() }
+        // Прокрутка кнопок не вызывает
+        waitFor("погасли") { !d.hasObject(menu) }; type("seq 1 200\r"); Thread.sleep(800); d.swipe(x, r.centerY() - 200, x, r.centerY() + 200, 15); Thread.sleep(400); assertFalse(d.hasObject(menu))
+        Thread.sleep(500); d.click(x, r.centerY()); find(menu).click(); for (i in listOf(R.string.search, R.string.paste, R.string.snippets, R.string.disconnect)) find(By.text(s(i))); find(By.text(s(R.string.search))).click()
+        find(By.clazz("android.widget.EditText")).text = "150"; waitFor("поиск из меню") { onMain { live.host!!.foundCount } == 1 }; find(By.desc(s(R.string.cancel))).click()
+        // Три пути вставки: меню, долгое нажатие, своя клавиша
+        fun clip(t: String) = onMain { app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("t", t)) }
+        clip("from-menu "); Thread.sleep(700); d.click(x, r.centerY()); find(menu).click(); find(By.text(s(R.string.paste))).click(); waitFor("вставка из меню") { screen().contains("from-menu") }
+        clip("from-press "); d.swipe(x, r.top + 300, x, r.top + 300, 200); waitFor("выделение") { onMain { live.view!!.isSelectingText } }
+        // До Android 9 это меню не видно службам, а значит, и тесту: там проверяем только, что оно вызвано
+        if (android.os.Build.VERSION.SDK_INT >= 28) { find(By.text(java.util.regex.Pattern.compile("(?i)paste"))).click(); waitFor("вставка долгим нажатием") { screen().contains("from-press") } } else onMain { live.view!!.stopTextSelectionMode() }
+        clip("from-key "); onMain { app.settings.update { it.copy(extraKeys = true, keys = "ESC PASTE") } }; find(By.pkg(pkg).desc(s(R.string.paste))).click(); waitFor("вставка клавишей") { screen().contains("from-key") }
+        onMain { app.settings.update { it.copy(extraKeys = false) } }; d.pressKeyCode(KeyEvent.KEYCODE_U, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON); assertFalse(imeShown())
+        // После обрыва кнопка не гаснет
+        type("exit\r"); waitFor("закрытие") { live.state.value == State.CLOSED }; Thread.sleep(4000); val old = live; find(menu).click(); find(By.text(s(R.string.reconnect))).click(); waitFor("новый сеанс") { app.sessions.terminals.value.lastOrNull()?.let { it !== old && it.state.value == State.CONNECTED } == true }
+        d.pressBack(); find(By.desc(s(R.string.local_shell))); assertEquals("«Назад» не рвёт сеанс", State.CONNECTED, live.state.value)
+    }
+
+    /** Видимое место, а не содержимое буфера: внизу экран идёт за выводом, в истории текст стоит на месте. */
+    @Test fun outputIsFollowedAtBottomAndHeldInHistory() {
+        openLocal(); fun top() = onMain { live.view!!.topRow }
+        fun visible() = onMain { val e = live.terminal.emulator!!; val t = live.view!!.topRow; e.screen.getSelectedText(0, t, e.mColumns, t + e.mRows - 1) }
+        type("seq 1 300; echo end-$((40 + 2))\r"); waitFor("вывод") { screen().contains("end-42") }; Thread.sleep(300)
+        assertEquals("экран не пошёл за выводом", 0, top()); assertTrue(visible().contains("end-42"))
+        type("for i in 1 2 3 4 5 6 7 8; do sleep 0.4; echo later-\$i; done\r"); val r = bounds(); d.swipe(r.centerX(), r.centerY() - 300, r.centerX(), r.centerY() + 300, 20); Thread.sleep(900)
+        val held = visible(); assertTrue("прокрутилось", top() < 0); waitFor("новые строки") { screen().contains("later-8\n") }; assertEquals("текст в истории сдвинулся", held, visible())
+        find(By.text("End")).click(); waitFor("клавиша возвращает вниз") { top() == 0 }
+    }
+
+    /** Язык меняется сразу, доходит до уведомления, не рвёт сеанс и сохраняется. */
+    @Test fun languages() {
+        val word = mapOf("id" to "Setelan", "de" to "Einstellungen", "en" to "Settings", "es" to "Ajustes", "fr" to "Paramètres", "it" to "Impostazioni", "nl" to "Instellingen", "pl" to "Ustawienia", "pt" to "Configurações",
+            "vi" to "Cài đặt", "tr" to "Ayarlar", "be" to "Налады", "ru" to "Настройки", "uk" to "Налаштування", "zh" to "设置", "ja" to "設定", "ko" to "설정")
+        assertEquals(Languages.all.map { it.first }.toSet(), word.keys)
+        onMain { app.settings.update { it.copy(blockScreenshots = false) } }
+        openLocal(); type("echo kept-$((40 + 2))\r"); waitFor("вывод") { screen().contains("kept-42") }; val session = live
+        find(By.pkg(pkg).desc(s(R.string.back))).click(); val system = s(R.string.settings); find(By.desc(system)).click()
+        fun pick(label: String, item: String) {
+            val r = d.wait(Until.findObject(By.scrollable(true)), 5000)
+            repeat(12) { if (!d.hasObject(By.text(label))) { r.setGestureMargin(300); runCatching { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25) }; Thread.sleep(400) } }
+            find(By.text(label)).click(); Thread.sleep(500)
+            repeat(12) { if (!d.hasObject(By.text(item))) { d.findObjects(By.scrollable(true)).firstOrNull { !it.hasObject(By.text(label)) }?.visibleBounds?.let { b -> d.swipe(b.centerX(), b.bottom - 60, b.centerX(), b.centerY(), 30) }; Thread.sleep(400) } }
+            find(By.text(item)).click()
+        }
+        // Руками, через список
+        pick(s(R.string.language), "Deutsch"); find(By.text("Einstellungen")); waitFor("перевод вне окна") { s(R.string.settings) == "Einstellungen" }
+        waitFor("уведомление") { shell("dumpsys notification --noredact").contains("1 aktive Verbindung") }
+        pick("Sprache", "日本語"); find(By.text("設定"))
+        // Остальные — тем же путём, что и список
+        val dir = app.getExternalFilesDir(null)!!
+        for ((code, _) in Languages.all) {
+            onMain { Languages.choose(androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first() as MainActivity, code) }
+            find(By.text(word.getValue(code))); assertEquals(code, Languages.chosen(app)); waitFor("$code вне окна") { s(R.string.settings) == word.getValue(code) }
+            Thread.sleep(300); d.takeScreenshot(java.io.File(dir, "set-$code.png"))
+            find(By.pkg(pkg).desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); Thread.sleep(300); d.takeScreenshot(java.io.File(dir, "home-$code.png")); find(By.desc(s(R.string.settings))).click(); find(By.text(word.getValue(code)))
+            waitFor("окно $code") { onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).isNotEmpty() } }
+        }
+        onMain { Languages.choose(androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first() as MainActivity, "") }
+        find(By.text(system)); assertEquals("", Languages.chosen(app))
+        assertEquals("сеанс уцелел", State.CONNECTED, session.state.value); onMain { session.terminal.write("echo still-$((50 + 1))\r") }; waitFor("сеанс работает") { screen(session).contains("still-51") }
+    }
+
+    /** Состав и порядок панели, как в JuiceSSH, и что клавиши действительно отправляют. */
+    @Test fun extraKeysLikeOriginal() {
+        openLocal()
+        fun row(vararg k: String) = k.map { find(By.text(it)).visibleCenter }.also { l -> assertTrue("один ряд: ${k.toList()}", l.all { kotlin.math.abs(it.y - l[0].y) < 8 }); assertEquals("порядок: ${k.toList()}", l.sortedBy { it.x }, l) }
+        val top = row("Esc", "/", "|", "-", "Home", "↑", "End", "PgUp", "Fn"); val low = row("Tab", "Ctrl", "Alt", "←", "↓", "→", "PgDn")
+        assertTrue("↑ над ↓", kotlin.math.abs(top[5].x - low[4].x) < 8 && top[5].y < low[4].y)
+        type("cat -v\r"); Thread.sleep(500)
+        for (k in listOf("/", "|", "-", "Esc", "Home", "↑", "End", "PgUp", "PgDn")) find(By.text(k)).click()
+        d.pressEnter(); waitFor("клавиши первой страницы: ${screen()}") { Regex("""/\|-\^\[(\^\[\S+){5}""").containsMatchIn(screen().replace("\n", "")) }
+        find(By.text("Fn")).click(); val f = row("F1", "F2", "F3", "F4", "F5", "F6"); assertTrue(row("F7", "F8", "F9", "F10", "F11", "F12")[0].y > f[0].y)
+        find(By.text("F5")).click(); find(By.text("F12")).click(); d.pressEnter(); waitFor("F5 и F12: ${screen()}") { screen().contains("^[[15~^[[24~") }
+        d.findObjects(By.pkg(pkg).desc(s(R.string.back))).maxBy { it.visibleCenter.y }.click(); find(By.text("Ctrl")).click(); d.pressKeyCode(KeyEvent.KEYCODE_C)
+        // Удержание повторяет клавишу
+        val c = find(By.text("-")).visibleCenter; d.swipe(c.x, c.y, c.x, c.y, 200); waitFor("автоповтор") { screen().contains("------") }
+    }
+
+    /** Аппаратная клавиатура работает сразу, без касания терминала, и после кнопок панели. */
+    @Test fun hardwareKeyboardWorksWithoutTouch() {
+        openLocal(); waitFor("фокус на терминале") { onMain { live.view!!.hasFocus() } }
+        shell("input text echo%shw-ok"); waitFor("текст с клавиатуры") { screen().contains("echo hw-ok") }; d.pressEnter(); waitFor("ввод с клавиатуры") { screen().contains("\nhw-ok") }
+        type("sleep 60\r"); Thread.sleep(500); find(By.text("Ctrl")).click(); d.pressKeyCode(KeyEvent.KEYCODE_C)
+        type("echo after-$((1 + 1))\r"); waitFor("CTRL+C прервал команду") { screen().contains("\nafter-2") }
+    }
+
+    /** Баг оригинала №2: при пролистывании интерфейс переставал отвечать. */
+    @Test fun uiStaysResponsiveWhileScrollingUnderHeavyOutput() {
+        openLocal(); type("while true; do echo flood-\$RANDOM-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; done\r"); Thread.sleep(1500)
+        var run = true
+        // Долгие сообщения главного потока: общее время, из него процессорное, и стек в момент паузы
+        val cpu = AtomicLong(); val began = AtomicLong(); val main = android.os.Looper.getMainLooper()
+        onMain { var c0 = 0L; main.setMessageLogging { m -> val c = android.os.SystemClock.currentThreadTimeMillis(); if (m.startsWith(">")) { c0 = c; began.set(System.nanoTime()) } else { cpu.accumulateAndGet(c - c0, ::maxOf); val ms = (System.nanoTime() - began.getAndSet(0)) / 1_000_000; if (ms in 101..60_000) android.util.Log.i("T2S", "$ms мс, из них процессор ${c - c0} мс: ${m.takeLast(110)}") } } }
+        thread(isDaemon = true) { var seen = 0L; while (run) { val b = began.get(); if (b != 0L && b != seen && System.nanoTime() - b > 200_000_000) { seen = b; android.util.Log.i("T2S", "СТЕК ${main.thread.state} " + main.thread.stackTrace.take(9).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }) }; Thread.sleep(20) } }
+        val r = bounds(); val worst = AtomicLong()
+        val w = thread { while (run) { val t = System.nanoTime(); onMain { }; worst.accumulateAndGet((System.nanoTime() - t) / 1_000_000, ::maxOf); Thread.sleep(20) } }
+        repeat(30) { i -> d.swipe(r.centerX(), if (i % 3 != 0) r.top + 200 else r.bottom - 200, r.centerX(), if (i % 3 != 0) r.bottom - 200 else r.top + 200, 5) }
+        assertTrue("вывод сбросил прокрутку", onMain { live.view!!.topRow } < 0)
+        run = false; w.join(); onMain { android.os.Looper.getMainLooper().setMessageLogging(null) }; android.util.Log.i("T2S", "худшая задержка главного потока ${worst.get()} мс")
+        // Общее время зависит и от программной отрисовки эмулятора, а процессорное — только от нашего кода.
+        android.util.Log.i("T2S", "самая тяжёлая операция: ${cpu.get()} мс процессора"); assertTrue("операция заняла ${cpu.get()} мс процессора", cpu.get() < 100)
+        assertTrue("главный поток стоял ${worst.get()} мс", worst.get() < 3000)
+        find(By.text("Ctrl")).click(); d.pressKeyCode(KeyEvent.KEYCODE_C); Thread.sleep(500)
+        type("echo alive-$((1 + 1))\r"); waitFor("ответ после прокрутки") { screen().contains("\nalive-2") }
+        find(By.desc(s(R.string.back))).click(); find(By.text(s(R.string.active_sessions)))
+    }
+
+    @Test fun screenshotAndAccessibilityGuard() {
+        onMain { app.settings.update { it.copy(terminalTheme = "light", speakTerminal = true) } }; openLocal(); type("echo SECRET\r"); waitFor("вывод") { screen().contains("SECRET") }
+        fun black(): Boolean { val b = ui.takeScreenshot() ?: return true; val c = b.copy(android.graphics.Bitmap.Config.ARGB_8888, false); return (0 until 400).all { c.getPixel((it * 37) % c.width, c.height / 6 + (it * 53) % (c.height * 2 / 3)) == Color.BLACK } }
+        assertTrue("по умолчанию снимки запрещены", black()); onMain { app.settings.update { it.copy(blockScreenshots = false) } }; Thread.sleep(1200)
+        assertFalse("без защиты экран должен сниматься", black()); assertNotNull(d.findObject(By.text("Ctrl"))); assertNotNull(d.findObject(By.descContains("SECRET")))
+        onMain { app.settings.update { it.copy(blockScreenshots = true) } }; Thread.sleep(1200)
+        assertTrue("снимок не заблокирован", black()); assertNotNull("дерево должно остаться", d.findObject(By.text("Ctrl")))
+        onMain { app.settings.update { it.copy(blockScreenshots = false, hideFromAccessibility = true) } }; Thread.sleep(1200)
+        assertTrue(black()); assertNull("содержимое видно службам", d.findObject(By.text("Ctrl"))); assertNull(d.findObject(By.descContains("SECRET")))
+        assertNull("окно меню тоже закрыто", run { val c = bounds(); d.click(c.width() * 3 / 4 + 20, c.top - 60); Thread.sleep(700); d.findObject(By.text(s(R.string.no_snippets))) }); d.pressBack()
+        onMain { app.settings.update { it.copy(hideFromAccessibility = false) } }; Thread.sleep(1200)
+        assertFalse(black()); assertNotNull(d.findObject(By.text("Ctrl")))
+    }
+
+    @Test fun pinLock() {
+        onMain { app.settings.setPin("1234"); app.settings.update { it.copy(lock = true, lockAfterSec = 0) } }
+        d.pressHome(); waitFor("приложение свёрнуто") { !MainActivity.visible }; app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        find(By.text(s(R.string.unlock))); assertNull(d.findObject(By.text(s(R.string.connections))))
+        field(R.string.pin, "9999"); tap(R.string.unlock); find(By.text(s(R.string.pin_wrong))); field(R.string.pin, "1234"); tap(R.string.unlock)
+        find(By.text(s(R.string.connections)))
+    }
+}
+fun App.deleteAll() = runBlocking {
+    val db = Db.open(app); db.clearAllTables(); db.close()
+}

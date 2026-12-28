@@ -1,0 +1,4 @@
+openssl=3.5.10
+protobuf=21.12
+ncurses=6.5
+mosh=1.4.0
