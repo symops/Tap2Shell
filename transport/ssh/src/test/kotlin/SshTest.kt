@@ -89,7 +89,8 @@ class SshTest {
             override fun onClosed(exitCode: Int, error: String?) { done.complete(exitCode to error) }
         })
         t.resize(PtySize(101, 37))
-        "stty size; echo \$TERM; exit 7\n".toByteArray().let { t.write(it, 0, it.size) }
+        // The test logs in to a real shell of the current user: keep its history clean
+        "unset HISTFILE; stty size; echo \$TERM; exit 7\n".toByteArray().let { t.write(it, 0, it.size) }
         assertEquals(7 to null, done.get(10, TimeUnit.SECONDS))
         assertTrue(text.toString(), "37 101" in text && "xterm-256color" in text)
     }
