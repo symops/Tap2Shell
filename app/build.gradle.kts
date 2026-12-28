@@ -5,6 +5,10 @@ plugins { alias(libs.plugins.android.application); alias(libs.plugins.kotlin.com
 // Signing key: keystore.properties (storeFile, storePassword, keyAlias, keyPassword), never committed.
 val signing = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
 
+val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+/** One APK for all architectures by default, a separate one for each with -PperAbi. */
+val perAbi = providers.gradleProperty("perAbi").isPresent
+
 android {
     sourceSets["androidTest"].assets.directories.add("../data/schemas") // for the migration test
     namespace = "com.symo.tap2shell"
@@ -16,8 +20,9 @@ android {
         versionCode = 5
         versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        if (!perAbi) ndk { abiFilters += abis }
     }
+    if (perAbi) splits { abi { isEnable = true; reset(); include(*abis.toTypedArray()) } }
     androidResources { generateLocaleConfig = true }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {

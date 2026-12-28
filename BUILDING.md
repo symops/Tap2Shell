@@ -5,6 +5,7 @@ Requires JDK 21 and the Android SDK (platform 37.2, build-tools 37.0.0). The nat
 ```sh
 ./gradlew :app:assembleDebug      # debug build
 ./gradlew :app:assembleRelease    # signed if keystore.properties exists
+./gradlew :app:assembleRelease -PperAbi   # a separate APK for each architecture
 ```
 
 `keystore.properties` contains `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. This file and `keys/release.jks` are ignored by git.
