@@ -189,5 +189,15 @@
     <string name="backup_done">Import abgeschlossen</string>
     <string name="top_bar">Obere Leiste im Terminal</string>
     <string name="top_bar_hint">Ist sie ausgeblendet, erscheint die Menütaste beim Tippen auf das Terminal</string>
+    <string name="ip_version">IP-Version</string>
+    <string name="ip_auto">Automatisch (zuerst IPv6)</string>
+    <string name="ip_v4">Nur IPv4</string>
+    <string name="ip_v6">Nur IPv6</string>
+    <string name="no_ipv4">Der Host hat keine IPv4-Adresse</string>
+    <string name="no_ipv6">Der Host hat keine IPv6-Adresse</string>
+    <string name="dns_servers">DNS-Server</string>
+    <string name="dns_hint">Leer: System-DNS. IP-Adressen durch Kommas getrennt: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">Die DNS-Server kennen diesen Host nicht</string>
+    <string name="dns_no_answer">Die DNS-Server antworten nicht</string>
     <plurals name="active"><item quantity="one">%d aktive Verbindung</item><item quantity="other">%d aktive Verbindungen</item></plurals>
 </resources>

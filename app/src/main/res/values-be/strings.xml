@@ -189,5 +189,15 @@
     <string name="backup_done">Загрузка завершана</string>
     <string name="top_bar">Верхняя панэль у тэрмінале</string>
     <string name="top_bar_hint">Калі схавана, кнопка меню з’яўляецца пасля дотыку да тэрмінала</string>
+    <string name="ip_version">Версія IP</string>
+    <string name="ip_auto">Аўта (спачатку IPv6)</string>
+    <string name="ip_v4">Толькі IPv4</string>
+    <string name="ip_v6">Толькі IPv6</string>
+    <string name="no_ipv4">Вузел не мае адраса IPv4</string>
+    <string name="no_ipv6">Вузел не мае адраса IPv6</string>
+    <string name="dns_servers">DNS-серверы</string>
+    <string name="dns_hint">Пуста — сістэмныя. IP-адрасы праз коску: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">DNS-серверы не ведаюць такога вузла</string>
+    <string name="dns_no_answer">DNS-серверы не адказваюць</string>
     <plurals name="active"><item quantity="one">%d актыўнае падключэнне</item><item quantity="few">%d актыўныя падключэнні</item><item quantity="many">%d актыўных падключэнняў</item><item quantity="other">%d актыўнага падключэння</item></plurals>
 </resources>

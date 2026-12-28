@@ -191,5 +191,15 @@
     <string name="backup_done">Import finished</string>
     <string name="top_bar">Top bar in the terminal</string>
     <string name="top_bar_hint">When it is hidden, tap the terminal to show the menu button</string>
+    <string name="ip_version">IP version</string>
+    <string name="ip_auto">Auto (IPv6 first)</string>
+    <string name="ip_v4">IPv4 only</string>
+    <string name="ip_v6">IPv6 only</string>
+    <string name="no_ipv4">The host has no IPv4 address</string>
+    <string name="no_ipv6">The host has no IPv6 address</string>
+    <string name="dns_servers">DNS servers</string>
+    <string name="dns_hint">Empty means the system DNS. IP addresses separated by commas: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">The DNS servers do not know this host</string>
+    <string name="dns_no_answer">The DNS servers do not answer</string>
     <plurals name="active"><item quantity="one">%d active connection</item><item quantity="other">%d active connections</item></plurals>
 </resources>

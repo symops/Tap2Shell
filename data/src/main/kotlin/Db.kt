@@ -5,6 +5,7 @@ import androidx.room.*
 import com.symo.tap2shell.transport.ForwardMode
 import com.symo.tap2shell.transport.HostKeyInfo
 import com.symo.tap2shell.transport.HostKeyStore
+import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
 import kotlinx.coroutines.flow.Flow
 
@@ -38,6 +39,7 @@ data class Connection(
     val identityId: Long? = null, val groupId: Long? = null, val viaId: Long? = null, val snippetId: Long? = null,
     val moshCommand: String = "", val backspaceCtrlH: Boolean = false, val agentForwarding: Boolean = false,
     val legacyAlgorithms: Boolean = false, val useCount: Int = 0, val lastUsed: Long = 0,
+    @ColumnInfo(defaultValue = "AUTO") val family: IpFamily = IpFamily.AUTO,
 ) : Row {
     val title get() = name.ifBlank { host.ifBlank { type.name } }
 }
@@ -98,10 +100,10 @@ interface Dao {
     @Delete suspend fun delete(v: PortForward)
 }
 
-@Database(entities = [Group::class, Identity::class, Snippet::class, Connection::class, PortForward::class, KnownHost::class], version = 1)
+@Database(entities = [Group::class, Identity::class, Snippet::class, Connection::class, PortForward::class, KnownHost::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class Db : RoomDatabase() {
     abstract fun dao(): Dao
-    companion object { fun open(c: Context): Db = Room.databaseBuilder(c, Db::class.java, "tap2shell.db").build() }
+    companion object { fun open(c: Context, name: String = "tap2shell.db"): Db = Room.databaseBuilder(c, Db::class.java, name).build() }
 }
 
 class RoomHostKeys(private val dao: Dao) : HostKeyStore {

@@ -34,6 +34,8 @@ data class Prefs(
     val reconnect: Boolean = true,
     /** The top bar of the terminal; without it, a tap brings up the menu. */
     val topBar: Boolean = false,
+    /** DNS server addresses separated by commas, or empty for the system DNS. */
+    val dns: String = "",
 )
 
 class Settings(c: Context) {
@@ -46,14 +48,14 @@ class Settings(c: Context) {
         sp.getBoolean("screenOn", d.keepScreenOn), runCatching { VolumeKeys.valueOf(sp.getString("volume", "")!!) }.getOrDefault(d.volumeKeys),
         sp.getBoolean("bell", d.bell), sp.getBoolean("extra", d.extraKeys), sp.getBoolean("lock", d.lock), sp.getInt("lockAfter", d.lockAfterSec),
         sp.contains("pin"), sp.getBoolean("secure", d.blockScreenshots), sp.getBoolean("noA11y", d.hideFromAccessibility),
-        sp.getBoolean("warnA11y", d.warnAccessibility), sp.getStringSet("trusted", null)?.toSet().orEmpty(), sp.getBoolean("speak", d.speakTerminal), sp.getString("lang", d.language)!!, sp.getString("keys", d.keys)!!, sp.getBoolean("reconnect", d.reconnect), sp.getBoolean("topBar", d.topBar)) }
+        sp.getBoolean("warnA11y", d.warnAccessibility), sp.getStringSet("trusted", null)?.toSet().orEmpty(), sp.getBoolean("speak", d.speakTerminal), sp.getString("lang", d.language)!!, sp.getString("keys", d.keys)!!, sp.getBoolean("reconnect", d.reconnect), sp.getBoolean("topBar", d.topBar), sp.getString("dns", d.dns)!!) }
 
     @Synchronized fun update(f: (Prefs) -> Prefs) {
         val p = f(state.value)
         sp.edit().putInt("dark", p.darkTheme).putString("term", p.terminalTheme).putInt("font", p.fontSize).putInt("rows", p.scrollback)
             .putBoolean("screenOn", p.keepScreenOn).putString("volume", p.volumeKeys.name).putBoolean("bell", p.bell).putBoolean("extra", p.extraKeys)
             .putBoolean("lock", p.lock).putInt("lockAfter", p.lockAfterSec).putBoolean("secure", p.blockScreenshots).putBoolean("noA11y", p.hideFromAccessibility)
-            .putBoolean("warnA11y", p.warnAccessibility).putStringSet("trusted", p.trustedServices).putBoolean("speak", p.speakTerminal).putString("lang", p.language).putString("keys", p.keys).putBoolean("reconnect", p.reconnect).putBoolean("topBar", p.topBar).apply()
+            .putBoolean("warnA11y", p.warnAccessibility).putStringSet("trusted", p.trustedServices).putBoolean("speak", p.speakTerminal).putString("lang", p.language).putString("keys", p.keys).putBoolean("reconnect", p.reconnect).putBoolean("topBar", p.topBar).putString("dns", p.dns).apply()
         state.value = read()
     }
 

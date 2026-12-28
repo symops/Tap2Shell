@@ -6,14 +6,15 @@ plugins { alias(libs.plugins.android.application); alias(libs.plugins.kotlin.com
 val signing = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
 
 android {
+    sourceSets["androidTest"].assets.directories.add("../data/schemas") // for the migration test
     namespace = "com.symo.tap2shell"
     compileSdk { version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = libs.versions.compileSdkMinor.get().toInt() } }
     defaultConfig {
         applicationId = "com.symo.tap2shell"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

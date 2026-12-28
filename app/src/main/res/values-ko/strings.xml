@@ -189,5 +189,15 @@
     <string name="backup_done">가져오기 완료</string>
     <string name="top_bar">터미널 상단 표시줄</string>
     <string name="top_bar_hint">숨긴 경우 터미널을 탭하면 메뉴 버튼이 표시됩니다</string>
+    <string name="ip_version">IP 버전</string>
+    <string name="ip_auto">자동(IPv6 우선)</string>
+    <string name="ip_v4">IPv4만</string>
+    <string name="ip_v6">IPv6만</string>
+    <string name="no_ipv4">호스트에 IPv4 주소가 없습니다</string>
+    <string name="no_ipv6">호스트에 IPv6 주소가 없습니다</string>
+    <string name="dns_servers">DNS 서버</string>
+    <string name="dns_hint">비워 두면 시스템 DNS를 사용합니다. IP 주소를 쉼표로 구분: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">DNS 서버에서 이 호스트를 찾을 수 없습니다</string>
+    <string name="dns_no_answer">DNS 서버가 응답하지 않습니다</string>
     <plurals name="active"><item quantity="other">활성 연결 %d개</item></plurals>
 </resources>

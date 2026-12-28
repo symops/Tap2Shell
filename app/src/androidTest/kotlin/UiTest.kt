@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.WindowInsets
 import androidx.test.uiautomator.*
 import com.symo.tap2shell.data.*
+import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -55,7 +56,7 @@ class UiTest {
         find(By.text("$USER@$HOST")); field(R.string.password, PASS); tap(R.string.ok)
         waitFor("login") { live.state.value == State.CONNECTED && screen().contains("$") }
         type("echo r-$((40 + 2))\r"); waitFor("reply") { screen().contains("r-42") }
-        type("exit\r"); waitFor("closed") { live.state.value == State.CLOSED }; assertTrue(screen().contains(s(R.string.session_closed)))
+        exitToMenu()
     }
 
     /** The keyboard does not open by itself at launch or on return from the terminal. */
@@ -137,7 +138,7 @@ class UiTest {
         assertSame(l, live); assertTrue("the history is gone", screen().contains("before-42")); assertTrue(app.prompts.queue.value.isEmpty()); assertFalse("the mouse mode is still on", onMain { l.terminal.emulator!!.isMouseTrackingActive })
         Thread.sleep(500); type("echo after-$((50 + 1))\r"); waitFor("new shell") { screen().contains("after-51") }
         // A normal exit is not treated as a drop
-        type("exit\r"); waitFor("closed") { l.state.value == State.CLOSED }; assertTrue(screen().contains(s(R.string.session_closed)))
+        exitToMenu()
     }
     @Test fun reconnectCanBeTurnedOff() {
         onMain { app.settings.update { it.copy(reconnect = false) } }; val l = openSsh(); type("kill -9 \$PPID\r"); waitFor("closed") { l.state.value == State.CLOSED }; assertFalse(screen().contains(s(R.string.reconnecting)))
@@ -213,30 +214,86 @@ class UiTest {
         waitFor("connection restored") { runBlocking { app.dao.allConnections() }.any { it.name == "moved" } }; shell("rm -f /sdcard/Download/tap2shell-*.t2s")
     }
 
+    /**
+     * The buttons fade after 3 s, and on a loaded machine a tap may arrive late or even turn into a long press, so the step is repeated.
+     * If a tap really brings up nothing, every attempt fails.
+     */
+    private fun tapThen(button: androidx.test.uiautomator.BySelector, done: () -> Boolean) {
+        val r = bounds(); var last: Throwable? = null
+        repeat(5) {
+            onMain { live.view!!.stopTextSelectionMode() }; d.click(r.centerX(), r.top + 400)
+            last = runCatching { find(button, 2500).click(); waitFor("result of the button", 3000, done) }.exceptionOrNull() ?: return
+        }
+        throw AssertionError("the button does not work", last)
+    }
+
     /** The top bar is hidden by default; even without both bars everything stays reachable, and a tap does not open the keyboard. */
     @Test fun hiddenBarsKeepEverythingReachable() {
         assertFalse("hidden by default", Prefs().topBar); val menu = By.pkg(pkg).desc(s(R.string.more)); val kb = By.pkg(pkg).desc(s(R.string.keyboard))
         onMain { app.settings.update { it.copy(topBar = false) } }; openLocal(); assertFalse(d.hasObject(By.pkg(pkg).desc(s(R.string.disconnect))))
         waitFor("the button fades by itself") { !d.hasObject(menu) }; val r = bounds(); val x = r.centerX()
-        d.click(x, r.centerY()); find(menu); assertEquals("⌨ is already on the panel", 1, d.findObjects(kb).size); Thread.sleep(700); assertFalse("a tap opened the keyboard", imeShown()); assertEquals("the terminal moved", r, bounds())
+        waitFor("the button on a tap") { onMain { live.view!!.stopTextSelectionMode() }; d.click(x, r.centerY()); d.wait(androidx.test.uiautomator.Until.hasObject(menu), 1500) }; assertEquals("⌨ is already on the panel", 1, d.findObjects(kb).size); Thread.sleep(700); assertFalse("a tap opened the keyboard", imeShown()); assertEquals("the terminal moved", r, bounds())
         onMain { app.settings.update { it.copy(extraKeys = false) } }; waitFor("both faded") { !d.hasObject(menu) && !d.hasObject(kb) }
-        d.click(x, r.centerY()); Thread.sleep(500); assertFalse(imeShown()); find(kb).click(); waitFor("keyboard opened by the icon") { imeShown() }
-        d.click(x, r.top + 200); find(kb).click(); waitFor("hidden by the same icon") { !imeShown() }
+        d.click(x, r.centerY()); Thread.sleep(500); assertFalse(imeShown()); tapThen(kb) { imeShown() }
+        tapThen(kb) { !imeShown() }
         // Scrolling does not bring up the buttons
         waitFor("faded") { !d.hasObject(menu) }; type("seq 1 200\r"); Thread.sleep(800); d.swipe(x, r.centerY() - 200, x, r.centerY() + 200, 15); Thread.sleep(400); assertFalse(d.hasObject(menu))
-        Thread.sleep(500); d.click(x, r.centerY()); find(menu).click(); for (i in listOf(R.string.search, R.string.paste, R.string.snippets, R.string.disconnect)) find(By.text(s(i))); find(By.text(s(R.string.search))).click()
+        Thread.sleep(500); tapThen(menu) { d.hasObject(By.text(s(R.string.search))) }; for (i in listOf(R.string.search, R.string.paste, R.string.snippets, R.string.disconnect)) find(By.text(s(i))); find(By.text(s(R.string.search))).click()
         find(By.clazz("android.widget.EditText")).text = "150"; waitFor("search from the menu") { onMain { live.host!!.foundCount } == 1 }; find(By.desc(s(R.string.cancel))).click()
         // Three ways to paste: the menu, a long press, a key of its own
         fun clip(t: String) = onMain { app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("t", t)) }
-        clip("from-menu "); Thread.sleep(700); d.click(x, r.centerY()); find(menu).click(); find(By.text(s(R.string.paste))).click(); waitFor("paste from the menu") { screen().contains("from-menu") }
-        clip("from-press "); d.swipe(x, r.top + 300, x, r.top + 300, 200); waitFor("selection") { onMain { live.view!!.isSelectingText } }
+        clip("from-menu "); Thread.sleep(700); tapThen(menu) { d.hasObject(By.text(s(R.string.paste))) }; find(By.text(s(R.string.paste))).click(); waitFor("paste from the menu") { screen().contains("from-menu") }
+        clip("from-press "); waitFor("selection", 30_000) { d.swipe(x, r.top + 300, x, r.top + 300, 200); Thread.sleep(500); onMain { live.view!!.isSelectingText } }
         // Before Android 9 services cannot see this menu, and neither can the test: only check that it was invoked
         if (android.os.Build.VERSION.SDK_INT >= 28) { find(By.text(java.util.regex.Pattern.compile("(?i)paste"))).click(); waitFor("paste by long press") { screen().contains("from-press") } } else onMain { live.view!!.stopTextSelectionMode() }
         clip("from-key "); onMain { app.settings.update { it.copy(extraKeys = true, keys = "ESC PASTE") } }; find(By.pkg(pkg).desc(s(R.string.paste))).click(); waitFor("paste by key") { screen().contains("from-key") }
         onMain { app.settings.update { it.copy(extraKeys = false) } }; d.pressKeyCode(KeyEvent.KEYCODE_U, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON); assertFalse(imeShown())
         // After a drop the button does not fade
-        type("exit\r"); waitFor("closed") { live.state.value == State.CLOSED }; Thread.sleep(4000); val old = live; find(menu).click(); find(By.text(s(R.string.reconnect))).click(); waitFor("new session") { app.sessions.terminals.value.lastOrNull()?.let { it !== old && it.state.value == State.CONNECTED } == true }
+        exitToMenu(); onMain { app.settings.update { it.copy(reconnect = false) } }; openSsh(); type("kill -9 \$PPID\r"); waitFor("closed") { live.state.value == State.CLOSED }; Thread.sleep(4000); val old = live; find(menu).click(); find(By.text(s(R.string.reconnect))).click(); waitFor("new session") { app.sessions.terminals.value.lastOrNull()?.let { it !== old && it.state.value == State.CONNECTED } == true }
         d.pressBack(); find(By.desc(s(R.string.local_shell))); assertEquals("Back must not end the session", State.CONNECTED, live.state.value)
+    }
+
+    /** The menu is on screen, and the finished session stays in the list. */
+    private fun exitToMenu(how: String = "exit\r") { val l = live; type(how); waitFor("closed") { l.state.value == State.CLOSED }; find(By.desc(s(R.string.local_shell))); assertTrue(l in app.sessions.terminals.value); Thread.sleep(500); assertFalse(d.hasObject(By.clazz("com.termux.view.TerminalView"))) }
+
+    @Test fun normalExitReturnsToMenu() {
+        openLocal(); val other = live; d.pressBack(); find(By.desc(s(R.string.local_shell))); openLocal()
+        find(By.pkg(pkg).desc(s(R.string.keyboard))).click(); waitFor("keyboard") { imeShown() }; Thread.sleep(3000)
+        exitToMenu("exit 3\r"); assertFalse("the keyboard is still open", shell("dumpsys input_method").contains("mInputShown=true")); assertEquals("the other session is untouched", State.CONNECTED, other.state.value)
+        // The finished session can be opened from the list and does not return to the menu again
+        val done = live; find(By.text(s(R.string.closed))).click(); waitFor("reopened") { done.view != null }; Thread.sleep(1500); assertTrue(done.view != null && screen().contains(app.getString(R.string.session_exit, 3))); d.pressBack(); find(By.desc(s(R.string.local_shell)))
+        // No duplicates: a new session replaces the finished one, and of several finished ones the latest stays
+        openLocal(); val third = live; assertEquals(listOf(other, third), app.sessions.terminals.value); Thread.sleep(500); exitToMenu(); onMain { other.terminal.write("exit\r") }
+        waitFor("one finished session") { app.sessions.terminals.value == listOf(other) && other.state.value == State.CLOSED }; assertEquals(1, d.findObjects(By.text(s(R.string.closed))).size)
+        // A shell that fails at once keeps its message on screen
+        openLocal(); type("exit 1\r"); waitFor("closed") { live.state.value == State.CLOSED }; Thread.sleep(500); assertTrue(screen(), screen().contains(app.getString(R.string.session_exit, 1)))
+    }
+    /** Hiding from services also blocks screenshots, so the main switch comes first. */
+    @Test fun hidingSwitchIsAboveScreenshots() {
+        find(By.desc(s(R.string.settings))).click(); assertTrue(find(By.text(s(R.string.hide_a11y))).visibleBounds.bottom <= find(By.text(s(R.string.block_screenshots))).visibleBounds.top)
+    }
+    @Test fun ownDnsServers() {
+        FakeDns(mapOf("bench.t2s.test" to HOST)).use { dns ->
+            find(By.desc(s(R.string.settings))).click(); repeat(15) { if (!d.hasObject(By.text(s(R.string.dns_servers)))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }
+            field(R.string.dns_servers, "dns.google"); Thread.sleep(500); assertEquals("names are not accepted", "", app.settings.prefs.value.dns); val at = "127.0.0.1:${dns.port}"
+            find(By.clazz("android.widget.EditText").text("dns.google")).text = at; waitFor("saved") { app.settings.prefs.value.dns == at }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.local_shell)))
+            runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "byname", host = "bench.t2s.test", port = servers.last().base, identityId = i)); app.dao.save(Connection(name = "unknown", host = "nowhere.t2s.test", identityId = i)) }
+            find(By.text("byname")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust); waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; Thread.sleep(500); exitToMenu()
+            find(By.text("unknown")).click(); waitFor("explained") { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.dns_not_found)) }
+        }
+    }
+
+    /** The choice is saved, takes effect, explains itself, and is hidden for hosts behind a jump host. */
+    @Test fun ipVersionOfConnection() {
+        val c = runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.connection(app.dao.save(Connection(name = "bench", host = HOST, port = servers.last().base, identityId = i)))!! }
+        fun edit() { find(By.text("bench")).longClick(); find(By.text(s(R.string.address))) }
+        edit(); find(By.text(s(R.string.ip_auto))).click(); find(By.text(s(R.string.ip_v6))).click(); find(By.desc(s(R.string.save))).click()
+        waitFor("saved") { runBlocking { app.dao.connection(c.id) }!!.family == IpFamily.V6 }; find(By.desc(s(R.string.local_shell)))
+        find(By.text("bench")).click(); waitFor("explained") { app.sessions.terminals.value.lastOrNull()?.state?.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.no_ipv6)) }
+        onMain { app.sessions.closeAll() }; runBlocking { app.dao.save(c.copy(family = IpFamily.V4)) }; app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        find(By.text("bench")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust); waitFor("login over IPv4", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }
+        onMain { app.sessions.closeAll() }; runBlocking { val j = app.dao.save(Connection(name = "jump", host = "j")); app.dao.save(c.copy(viaId = j)) }; app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        edit(); find(By.text(s(R.string.address))); assertFalse(d.hasObject(By.text(s(R.string.ip_version))))
     }
 
     /** The visible part, not the buffer: at the bottom the screen follows the output, in the history the text stays in place. */

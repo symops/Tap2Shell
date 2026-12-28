@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -12,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.symo.tap2shell.data.KnownHost
 import com.symo.tap2shell.data.Prefs
 import com.symo.tap2shell.data.VolumeKeys
+import com.symo.tap2shell.transport.DnsClient
 import com.symo.tap2shell.transport.mosh.MoshProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,8 +23,8 @@ import kotlinx.coroutines.withContext
     var pin by remember { mutableStateOf<String?>(null) }; val system = remember(p) { app.lock.systemAuthAvailable(a) }
     Page(act, stringResource(R.string.settings)) {
         Header(stringResource(R.string.security))
-        Toggle(stringResource(R.string.block_screenshots), p.blockScreenshots || p.hideFromAccessibility, stringResource(R.string.block_screenshots_hint), enabled = !p.hideFromAccessibility) { v -> set { it.copy(blockScreenshots = v) } }
         Toggle(stringResource(R.string.hide_a11y), p.hideFromAccessibility, stringResource(R.string.hide_a11y_hint)) { v -> set { it.copy(hideFromAccessibility = v) } }
+        Toggle(stringResource(R.string.block_screenshots), p.blockScreenshots || p.hideFromAccessibility, stringResource(R.string.block_screenshots_hint), enabled = !p.hideFromAccessibility) { v -> set { it.copy(blockScreenshots = v) } }
         Toggle(stringResource(R.string.speak_terminal), p.speakTerminal && !p.hideFromAccessibility, stringResource(R.string.speak_terminal_hint), !p.hideFromAccessibility) { v -> set { it.copy(speakTerminal = v) } }
         Toggle(stringResource(R.string.warn_a11y), p.warnAccessibility, stringResource(R.string.warn_a11y_hint)) { v -> set { it.copy(warnAccessibility = v) } }
         if (p.trustedServices.isNotEmpty()) TextButton({ set { it.copy(trustedServices = emptySet()) } }) { Text(stringResource(R.string.forget_trusted)) }
@@ -41,6 +43,8 @@ import kotlinx.coroutines.withContext
         Toggle(stringResource(R.string.extra_keys), p.extraKeys) { v -> set { it.copy(extraKeys = v) } }
         if (p.extraKeys) TextButton({ act.nav.navigate("keys") }) { Text(stringResource(R.string.edit_keys)) }
         Toggle(stringResource(R.string.reconnect_auto), p.reconnect, stringResource(R.string.reconnect_auto_hint)) { v -> set { it.copy(reconnect = v) } }
+        var dns by rememberSaveable { mutableStateOf(p.dns) }
+        Field(dns, { t -> dns = t; if (DnsClient.parseServers(t) != null) set { it.copy(dns = t.trim()) } }, stringResource(R.string.dns_servers), hint = stringResource(R.string.dns_hint), error = DnsClient.parseServers(dns) == null)
         Toggle(stringResource(R.string.keep_screen), p.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
         Toggle(stringResource(R.string.bell), p.bell) { v -> set { it.copy(bell = v) } }
         Header(stringResource(R.string.interface_))

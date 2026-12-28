@@ -1,5 +1,7 @@
 package com.symo.tap2shell.transport
 
+import java.net.InetAddress
+
 /** Pseudo-terminal size, in characters and in pixels. */
 data class PtySize(val cols: Int, val rows: Int, val widthPx: Int = 0, val heightPx: Int = 0)
 
@@ -41,6 +43,8 @@ class Endpoint(
     val via: Endpoint? = null,
     /** Allow ssh-rsa/SHA-1 and CBC for old equipment. */
     val legacyAlgorithms: Boolean = false,
+    /** Ignored with [via]: the jump host resolves the name. */
+    val family: IpFamily = IpFamily.AUTO,
 )
 
 enum class ForwardMode { LOCAL, REMOTE, SOCKS }
@@ -72,7 +76,7 @@ interface Prompter {
     fun showMessage(message: String) {}
 }
 
-class TransportEnv(val prompter: Prompter, val hostKeys: HostKeyStore)
+class TransportEnv(val prompter: Prompter, val hostKeys: HostKeyStore, val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() })
 
 /** Where a protocol plugs into the app: a new module is a new implementation plus a line in the registry. */
 interface TransportProvider {

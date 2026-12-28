@@ -189,5 +189,15 @@
     <string name="backup_done">Загрузка завершена</string>
     <string name="top_bar">Верхняя панель в терминале</string>
     <string name="top_bar_hint">Если скрыта, кнопка меню появляется по касанию терминала</string>
+    <string name="ip_version">Версия IP</string>
+    <string name="ip_auto">Авто (сначала IPv6)</string>
+    <string name="ip_v4">Только IPv4</string>
+    <string name="ip_v6">Только IPv6</string>
+    <string name="no_ipv4">У узла нет адреса IPv4</string>
+    <string name="no_ipv6">У узла нет адреса IPv6</string>
+    <string name="dns_servers">DNS-серверы</string>
+    <string name="dns_hint">Пусто — системные. IP-адреса через запятую: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">DNS-серверы не знают такого узла</string>
+    <string name="dns_no_answer">DNS-серверы не отвечают</string>
     <plurals name="active"><item quantity="one">%d активное подключение</item><item quantity="few">%d активных подключения</item><item quantity="many">%d активных подключений</item><item quantity="other">%d активного подключения</item></plurals>
 </resources>

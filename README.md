@@ -6,6 +6,8 @@ Author: Symo.
 ## Features
 
 - Protocols: SSH (password, RSA and ED25519 keys, jump hosts), Mosh, Telnet, local shell.
+- IPv6 and IPv4: IPv6 is tried first, with a quick fallback to the other addresses of the host. A connection can be limited to one of them.
+- Custom DNS servers (plain DNS, unencrypted), if the system ones are not suitable.
 - Port forwarding: local, remote, SOCKS. File transfer over SFTP.
 - Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
 - SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell: use Mosh or `tmux` to keep programs running.
@@ -27,6 +29,8 @@ Tapping the terminal does not open the keyboard. Only the ⌨ icon does:
 - if ⌨ is not visible anywhere, tap the terminal: ⌨ and ⋮ appear in the top right corner for 3 seconds.
 
 The top bar is hidden by default and can be enabled in the settings. Without it, search, paste, snippets, other sessions and disconnect are in the ⋮ menu. You can also paste with a long press, or with the Paste key if you add it to the key panel.
+
+After a normal exit (`exit`, Ctrl+D) the app returns to the main menu; the finished session stays in the list, so its output can still be read (one per connection, the latest). After a dropped connection or an error the terminal stays open, so that the message can be read.
 
 ## Backup
 

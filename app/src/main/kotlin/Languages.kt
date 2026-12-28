@@ -6,6 +6,8 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
+import com.symo.tap2shell.transport.Dialer
+import com.symo.tap2shell.transport.DnsClient
 import java.util.Locale
 
 /**
@@ -56,5 +58,9 @@ class Translated(private val base: () -> Context) {
 fun localized(message: String): String = when {
     message.startsWith("The server does not support SSH-2") -> app.getString(R.string.no_ssh2)
     message == "wrong key passphrase" -> app.getString(R.string.bad_passphrase)
+    message == Dialer.NO_V4 -> app.getString(R.string.no_ipv4)
+    message == Dialer.NO_V6 -> app.getString(R.string.no_ipv6)
+    message == DnsClient.NOT_FOUND -> app.getString(R.string.dns_not_found)
+    message == DnsClient.NO_ANSWER -> app.getString(R.string.dns_no_answer)
     else -> message
 }

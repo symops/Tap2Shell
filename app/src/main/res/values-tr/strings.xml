@@ -189,5 +189,15 @@
     <string name="backup_done">İçe aktarma tamamlandı</string>
     <string name="top_bar">Terminalde üst çubuk</string>
     <string name="top_bar_hint">Gizliyken menü düğmesini göstermek için terminale dokunun</string>
+    <string name="ip_version">IP sürümü</string>
+    <string name="ip_auto">Otomatik (önce IPv6)</string>
+    <string name="ip_v4">Yalnızca IPv4</string>
+    <string name="ip_v6">Yalnızca IPv6</string>
+    <string name="no_ipv4">Sunucunun IPv4 adresi yok</string>
+    <string name="no_ipv6">Sunucunun IPv6 adresi yok</string>
+    <string name="dns_servers">DNS sunucuları</string>
+    <string name="dns_hint">Boşsa sistem DNS’i kullanılır. Virgülle ayrılmış IP adresleri: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">DNS sunucuları bu sunucuyu tanımıyor</string>
+    <string name="dns_no_answer">DNS sunucuları yanıt vermiyor</string>
     <plurals name="active"><item quantity="one">%d etkin bağlantı</item><item quantity="other">%d etkin bağlantı</item></plurals>
 </resources>

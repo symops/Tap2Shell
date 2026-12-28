@@ -129,6 +129,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     fun disconnect() { app.sessions.close(s); act.nav.popBackStack("home", false) }
     fun font(d: Int) = app.settings.update { it.copy(fontSize = (it.fontSize + d).coerceIn(6, 40)) }
     DisposableEffect(p.keepScreenOn) { val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON; if (p.keepScreenOn) a.window.addFlags(f); onDispose { a.window.clearFlags(f) } }
+    LaunchedEffect(s) { s.ended.collect { s.host?.let(::hideKeyboard); act.nav.popBackStack("home", false) } }
     LaunchedEffect(p.terminalTheme) { TerminalThemes.apply(p.terminalTheme); s.view?.run { setBackgroundColor(bg); invalidate() } }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
@@ -176,7 +177,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
 }
 
 /** An open keyboard moves to the terminal together with the focus, so it must be hidden on the terminal's behalf. */
-private fun hideKeyboard(v: android.view.View) { v.context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(v.windowToken, 0) }
+fun hideKeyboard(v: android.view.View) { v.context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(v.windowToken, 0) }
 private fun toggleKeyboard(s: LiveSession) {
     val v = s.view ?: return; val imm = v.context.getSystemService<InputMethodManager>() ?: return
     v.requestFocus()

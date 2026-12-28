@@ -7,7 +7,6 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
 import java.util.Base64
@@ -25,6 +24,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         private set
     val isConnected get() = session?.isConnected == true
     @Volatile private var socket: Socket? = null
+    private val dialer = Dialer(endpoint.host, endpoint.port, endpoint.family, env.resolve)
     /** The phone no longer has the address this connection was made from: no replies will come, so there is no point in waiting for a timeout. */
     val orphaned: Boolean get() = parent?.orphaned ?: socket?.localAddress?.let { a -> !a.isLoopbackAddress && runCatching { NetworkInterface.getByInetAddress(a) == null }.getOrDefault(false) } ?: false
 
@@ -57,6 +57,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         if (closed) throw IOException("closed")
         try { s.connect(30_000) } catch (e: JSchException) {
             close()
+            generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is DialException }?.let { throw it }
             val m = e.message.orEmpty()
             if (m.contains("invalid server's version string")) throw PermanentError("The server does not support SSH-2 (SSH-1 is insecure and not supported)", e)
             throw if (m.startsWith("Auth") || m.contains("HostKey")) PermanentError(m, e) else IOException(m, e)
@@ -135,14 +136,14 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
     override fun close() {
         closed = true
         synchronized(closers) { closers.forEach { runCatching { it.close() } }; closers.clear() }
+        dialer.close()
         session?.disconnect()
         parent?.close()
     }
 
     private inner class Direct : SocketFactory {
-        override fun createSocket(host: String, port: Int): Socket = Socket().apply {
+        override fun createSocket(host: String, port: Int): Socket = dialer.connect().apply {
             tcpNoDelay = true
-            connect(InetSocketAddress(host, port), 20_000)
             remoteAddress = inetAddress.hostAddress; socket = this
         }
         override fun getInputStream(s: Socket): InputStream = s.getInputStream()

@@ -1,6 +1,8 @@
 package com.symo.tap2shell.data
 
+import com.symo.tap2shell.transport.DnsClient
 import com.symo.tap2shell.transport.ForwardMode
+import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,13 +63,14 @@ object Backup {
         val identities = j.rows("identities") { Plain(it.getLong("id"), it.getString("name"), it.getString("username"), it.text("password"), it.bytes("key"), it.text("passphrase"), it.text("publicKey"), it.text("fingerprint")) }
         val snippets = j.rows("snippets") { Snippet(it.getLong("id"), it.getString("name"), it.getString("content")) }
         val connections = j.rows("connections") { val t = Protocol.valueOf(it.getString("type")); Connection(it.getLong("id"), it.getString("name"), t, it.getString("host"), port(it.getInt("port"), if (t == Protocol.LOCAL) 0 else 1),
-            it.ref("identity"), it.ref("group"), it.ref("via"), it.ref("snippet"), it.getString("mosh"), it.getBoolean("ctrlH"), it.getBoolean("agent"), it.getBoolean("legacy"), it.getInt("used"), it.getLong("last")) }
+            it.ref("identity"), it.ref("group"), it.ref("via"), it.ref("snippet"), it.getString("mosh"), it.getBoolean("ctrlH"), it.getBoolean("agent"), it.getBoolean("legacy"), it.getInt("used"), it.getLong("last"),
+            IpFamily.valueOf(it.optString("family", "AUTO"))) }
         val forwards = j.rows("forwards") { PortForward(it.getLong("id"), it.getString("name"), it.getLong("connection"), ForwardMode.valueOf(it.getString("mode")), port(it.getInt("local")), it.getString("host"), port(it.getInt("remote"), 0), it.getBoolean("browser")) }
         val hosts = j.rows("hosts") { KnownHost(it.getString("host"), it.getString("type"), it.getString("key"), it.getString("fingerprint")) }
         private val s = j.getJSONObject("settings")
         fun apply(p: Prefs) = p.copy(darkTheme = s.optInt("dark", p.darkTheme).coerceIn(0, 2), terminalTheme = s.optString("term", p.terminalTheme), fontSize = s.optInt("font", p.fontSize).coerceIn(6, 40),
             scrollback = s.optInt("rows", p.scrollback).coerceIn(1000, 50000), keepScreenOn = s.optBoolean("screenOn", p.keepScreenOn), volumeKeys = VolumeKeys.entries.find { it.name == s.optString("volume") } ?: p.volumeKeys,
-            bell = s.optBoolean("bell", p.bell), extraKeys = s.optBoolean("extra", p.extraKeys), keys = s.optString("keys", p.keys), reconnect = s.optBoolean("reconnect", p.reconnect), topBar = s.optBoolean("topBar", p.topBar))
+            bell = s.optBoolean("bell", p.bell), extraKeys = s.optBoolean("extra", p.extraKeys), keys = s.optString("keys", p.keys), reconnect = s.optBoolean("reconnect", p.reconnect), topBar = s.optBoolean("topBar", p.topBar), dns = s.optString("dns", p.dns).takeIf { DnsClient.parseServers(it) != null } ?: p.dns)
         init {
             apply(Prefs())
             // A missing or cyclic jump host means damage: otherwise the connection would silently become direct.
@@ -82,10 +85,10 @@ object Backup {
         "identities" to dao.allIdentities().json { mapOf("id" to it.id, "name" to it.name, "username" to it.username, "password" to Vault.openText(it.password), "key" to b64(it.privateKey?.let(Vault::open)), "passphrase" to Vault.openText(it.passphrase), "publicKey" to it.publicKey, "fingerprint" to it.fingerprint) },
         "snippets" to dao.allSnippets().json { mapOf("id" to it.id, "name" to it.name, "content" to it.content) },
         "connections" to dao.allConnections().json { mapOf("id" to it.id, "name" to it.name, "type" to it.type.name, "host" to it.host, "port" to it.port, "identity" to it.identityId, "group" to it.groupId, "via" to it.viaId, "snippet" to it.snippetId,
-            "mosh" to it.moshCommand, "ctrlH" to it.backspaceCtrlH, "agent" to it.agentForwarding, "legacy" to it.legacyAlgorithms, "used" to it.useCount, "last" to it.lastUsed) },
+            "mosh" to it.moshCommand, "ctrlH" to it.backspaceCtrlH, "agent" to it.agentForwarding, "legacy" to it.legacyAlgorithms, "used" to it.useCount, "last" to it.lastUsed, "family" to it.family.name) },
         "forwards" to dao.allForwards().json { mapOf("id" to it.id, "name" to it.name, "connection" to it.connectionId, "mode" to it.mode.name, "local" to it.localPort, "host" to it.host, "remote" to it.remotePort, "browser" to it.openInBrowser) },
         "hosts" to dao.allHosts().json { mapOf("host" to it.host, "type" to it.type, "key" to it.keyBase64, "fingerprint" to it.fingerprint) },
-        "settings" to JSONObject(mapOf("dark" to p.darkTheme, "term" to p.terminalTheme, "font" to p.fontSize, "rows" to p.scrollback, "screenOn" to p.keepScreenOn, "volume" to p.volumeKeys.name, "bell" to p.bell, "extra" to p.extraKeys, "keys" to p.keys, "reconnect" to p.reconnect, "topBar" to p.topBar)),
+        "settings" to JSONObject(mapOf("dark" to p.darkTheme, "term" to p.terminalTheme, "font" to p.fontSize, "rows" to p.scrollback, "screenOn" to p.keepScreenOn, "volume" to p.volumeKeys.name, "bell" to p.bell, "extra" to p.extraKeys, "keys" to p.keys, "reconnect" to p.reconnect, "topBar" to p.topBar, "dns" to p.dns)),
     ))
 
     /** All or nothing. Without [replace], equal records are not duplicated and known host keys do not change. */

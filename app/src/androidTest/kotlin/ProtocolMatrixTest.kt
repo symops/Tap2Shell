@@ -78,6 +78,18 @@ class ProtocolMatrixTest {
         try { p.type("stty size; echo m-\$((6*7))\n"); p.expect("30 88"); p.expect("m-42"); t.resize(PtySize(70, 20)); Thread.sleep(500); p.type("clear; stty size\n"); p.expect("20 70")
             p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { t.close() }
     }
+    /** The emulator network has no real IPv6, so relays on ::1 stand in for a server that has only IPv6. */
+    @Test fun ipv6() { val s = servers.last()
+        TcpRelay(s.base).use { ssh -> TcpRelay(s.base + 2).use { tel -> UdpRelay(s.base + 4).use {
+            fun at(port: Int, f: IpFamily, host: String = "::1") = Endpoint(host, port, Credentials(USER, PASS), family = f)
+            for (f in listOf(IpFamily.AUTO, IpFamily.V6)) SshLink(at(ssh.port, f), Answers().env).use { it.connect(); assertEquals("ok", it.exec("echo ok", 5000).trim()); assertTrue(it.remoteAddress, ':' in it.remoteAddress!!) }
+            for ((h, f, m) in listOf(Triple("::1", IpFamily.V4, Dialer.NO_V4), Triple(HOST, IpFamily.V6, Dialer.NO_V6)))
+                SshLink(at(ssh.port, f, h), Answers().env).use { l -> assertEquals(m, assertThrows(IOException::class.java) { l.connect() }.message) }
+            val t = TelnetTransport("::1", tel.port, "xterm-256color", IpFamily.V6); try { Probe(t).start().expect("login:", 40_000) } finally { t.close() }
+            val m = app.providers.getValue(Protocol.MOSH).create(SessionSpec(Protocol.MOSH, at(ssh.port, IpFamily.V6), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8"), Answers().env)
+            val p = Probe(m).start(88, 30); try { p.type("echo m-\$((6*7))\n"); p.expect("m-42"); p.type("exit\n"); p.closed.get(15, java.util.concurrent.TimeUnit.SECONDS) } finally { m.close() }
+        } } }
+    }
     @Test fun localShell() {
         val t = app.providers.getValue(Protocol.LOCAL).create(SessionSpec(Protocol.LOCAL), Answers().env); val p = Probe(t).start(77, 22)
         p.type("echo \$LINES \$COLUMNS; echo \$((6*7))-\$HOME\n"); p.expect("22 77"); p.expect("42-" + app.filesDir); p.type("exit 5\n"); assertEquals(5 to null, p.closed.get(10, java.util.concurrent.TimeUnit.SECONDS))

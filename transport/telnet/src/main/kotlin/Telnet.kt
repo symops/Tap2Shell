@@ -2,20 +2,24 @@ package com.symo.tap2shell.transport.telnet
 
 import com.symo.tap2shell.transport.*
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
-import java.net.InetSocketAddress
+import java.net.InetAddress
 import java.net.Socket
 
 object TelnetProvider : TransportProvider {
     override val protocol = Protocol.TELNET
     override fun create(spec: SessionSpec, env: TransportEnv): TerminalTransport {
         val e = requireNotNull(spec.endpoint)
-        return TelnetTransport(e.host, e.port, spec.termType)
+        return TelnetTransport(e.host, e.port, spec.termType, e.family, env.resolve)
     }
 }
 
-class TelnetTransport(private val host: String, private val port: Int, private val term: String) : TerminalTransport {
-    private val socket = Socket()
+class TelnetTransport(private val host: String, private val port: Int, private val term: String, family: IpFamily = IpFamily.AUTO,
+    resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }) : TerminalTransport {
+    private val dialer = Dialer(host, port, family, resolve)
+    @Volatile private var connected: Socket? = null
+    private val socket get() = connected ?: throw IOException("closed")
     private var out: OutputStream? = null
     @Volatile private var closed = false
     @Volatile private var size = PtySize(80, 24)
@@ -25,7 +29,8 @@ class TelnetTransport(private val host: String, private val port: Int, private v
 
     override fun start(size: PtySize, sink: TerminalTransport.Sink) {
         this.size = size
-        socket.connect(InetSocketAddress(host, port), 20_000)
+        val socket = dialer.connect(); connected = socket
+        if (closed) { socket.close(); throw IOException("closed") }
         socket.tcpNoDelay = true
         socket.keepAlive = true
         out = socket.getOutputStream()
@@ -105,7 +110,7 @@ class TelnetTransport(private val host: String, private val port: Int, private v
     }
 
     override fun resize(size: PtySize) { this.size = size; if (naws) sendSize() }
-    override fun close() { closed = true; runCatching { socket.close() } }
+    override fun close() { closed = true; dialer.close(); runCatching { connected?.close() } }
 
     private companion object {
         const val DATA = 0; const val COMMAND = 1; const val OPTION = 2; const val SUB = 3; const val SUB_IAC = 4

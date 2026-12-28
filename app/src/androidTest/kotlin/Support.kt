@@ -55,3 +55,31 @@ class Probe(private val t: TerminalTransport) : TerminalTransport.Sink {
     fun type(s: String) = s.toByteArray().let { t.write(it, 0, it.size) }
     fun expect(s: String, ms: Long = 15_000) = try { waitFor("\"$s\"", ms) { s in text } } catch (e: AssertionError) { throw AssertionError("${e.message}; received: ${text.takeLast(400)}; closed: ${closed.getNow(null)}") }
 }
+
+/** [::1]:[port] -> the same service of the test server over IPv4. */
+class TcpRelay(target: Int) : java.io.Closeable {
+    private val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("::1")); val port get() = server.localPort
+    init { bg { while (true) { val a = server.accept(); val b = java.net.Socket(HOST, target)
+        for ((x, y) in listOf(a to b, b to a)) bg { try { x.getInputStream().copyTo(y.getOutputStream()) } finally { a.close(); b.close() } } } } }
+    override fun close() = server.close()
+}
+/** The same for the UDP of Mosh; the port must match because mosh-server reports it. */
+class UdpRelay(port: Int) : java.io.Closeable {
+    private val a = java.net.DatagramSocket(port, java.net.InetAddress.getByName("::1")); private val b = java.net.DatagramSocket(); @Volatile private var peer: java.net.SocketAddress? = null
+    private fun pump(from: java.net.DatagramSocket, to: java.net.DatagramSocket, dst: () -> java.net.SocketAddress?) = bg { val buf = ByteArray(65536)
+        while (true) { val p = java.net.DatagramPacket(buf, buf.size); from.receive(p); if (from === a) peer = p.socketAddress; dst()?.let { to.send(java.net.DatagramPacket(buf, p.length, it)) } } }
+    init { val server = java.net.InetSocketAddress(HOST, port); pump(a, b) { server }; pump(b, a) { peer } }
+    override fun close() { a.close(); b.close() }
+}
+private fun bg(f: () -> Unit) { kotlin.concurrent.thread(isDaemon = true) { runCatching(f) } }
+
+/** Answers A queries for the given names; the rest do not exist. */
+class FakeDns(private val names: Map<String, String>) : java.io.Closeable {
+    private val s = java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1")); val port get() = s.localPort
+    init { bg { while (true) { val p = java.net.DatagramPacket(ByteArray(1500), 1500); s.receive(p); val q = p.data.copyOf(p.length)
+        var i = 12; val l = ArrayList<String>(); while (q[i] > 0) { l += String(q, i + 1, q[i].toInt()); i += q[i] + 1 }
+        val ip = names[l.joinToString(".")]; val a = if (ip != null && q[i + 2].toInt() == 1) java.net.InetAddress.getByName(ip).address else null
+        q[2] = 0x81.toByte(); q[3] = (if (ip == null) 0x83 else 0x80).toByte(); if (a != null) q[7] = 1
+        val r = if (a == null) q else q + byteArrayOf(0xC0.toByte(), 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4) + a; s.send(java.net.DatagramPacket(r, r.size, p.socketAddress)) } } }
+    override fun close() = s.close()
+}

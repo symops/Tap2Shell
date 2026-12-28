@@ -189,5 +189,15 @@
     <string name="backup_done">导入完成</string>
     <string name="top_bar">终端顶部栏</string>
     <string name="top_bar_hint">隐藏后，轻触终端即可显示菜单按钮</string>
+    <string name="ip_version">IP 版本</string>
+    <string name="ip_auto">自动（优先 IPv6）</string>
+    <string name="ip_v4">仅 IPv4</string>
+    <string name="ip_v6">仅 IPv6</string>
+    <string name="no_ipv4">主机没有 IPv4 地址</string>
+    <string name="no_ipv6">主机没有 IPv6 地址</string>
+    <string name="dns_servers">DNS 服务器</string>
+    <string name="dns_hint">留空则使用系统 DNS。IP 地址用逗号分隔：1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">DNS 服务器找不到此主机</string>
+    <string name="dns_no_answer">DNS 服务器没有响应</string>
     <plurals name="active"><item quantity="other">%d 个活动连接</item></plurals>
 </resources>

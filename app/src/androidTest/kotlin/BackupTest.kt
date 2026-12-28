@@ -2,6 +2,7 @@ package com.symo.tap2shell
 
 import com.symo.tap2shell.data.*
 import com.symo.tap2shell.transport.ForwardMode
+import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -19,7 +20,7 @@ class BackupTest {
         val g = dao.save(Group(name = "home")); val s = dao.save(Snippet(name = "tmux", content = "tmux attach || tmux\nls"))
         val i = dao.save(Identity(name = "root", username = "root", password = Vault.seal("секрет \"1\""), privateKey = Vault.seal(byteArrayOf(0, 1, -1)), passphrase = Vault.seal("фраза"), publicKey = "ssh-ed25519 AAA", fingerprint = "SHA256:x"))
         // The host is saved before its jump host: the order of rows in the database must not matter.
-        val inner = dao.save(Connection(name = "inner", host = "10.0.0.2", identityId = i, groupId = g, snippetId = s, useCount = 7, lastUsed = 5)); val jump = dao.save(Connection(name = "gateway", host = "gw", port = 2222, legacyAlgorithms = true))
+        val inner = dao.save(Connection(name = "inner", host = "10.0.0.2", identityId = i, groupId = g, snippetId = s, useCount = 7, lastUsed = 5)); val jump = dao.save(Connection(name = "gateway", host = "gw", port = 2222, legacyAlgorithms = true, family = IpFamily.V6))
         dao.save(dao.connection(inner)!!.copy(viaId = jump)); dao.save(Connection(type = Protocol.LOCAL, port = 0, name = "here"))
         dao.save(PortForward(name = "web", connectionId = inner, mode = ForwardMode.SOCKS, localPort = 1080)); dao.save(KnownHost("gw", "ssh-ed25519", "AAAA", "SHA256:y"))
     }
@@ -55,6 +56,11 @@ class BackupTest {
         fun broken(f: (JSONObject) -> Unit) { val j = JSONObject(runBlocking { Backup.collect(dao, Prefs()) }.toString()).also(f); assertThrows(Backup.NotBackup::class.java) { Backup.open(Backup.seal(j, pass), pass) } }
         broken { val a = it.getJSONArray("connections"); a.getJSONObject(1).put("via", a.getJSONObject(0).getLong("id")) } // a cycle
         broken { it.getJSONArray("connections").getJSONObject(0).put("via", 999) }; broken { it.getJSONArray("connections").getJSONObject(0).put("port", 70000) }; broken { it.remove("snippets") }
+    }
+    /** Files of 1.2.0 have no address family. */
+    @Test fun olderFileIsAccepted() = runBlocking {
+        val j = JSONObject(Backup.collect(dao, Prefs()).toString()); j.getJSONArray("connections").let { a -> for (i in 0 until a.length()) a.getJSONObject(i).remove("family") }
+        assertTrue(Backup.open(Backup.seal(j, pass), pass).connections.all { it.family == IpFamily.AUTO })
     }
     /** A failure in the middle of a replacement must not leave the user without data. */
     @Test fun failedReplaceKeepsOldData() = runBlocking {

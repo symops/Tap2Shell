@@ -189,5 +189,15 @@
     <string name="backup_done">Importazione completata</string>
     <string name="top_bar">Barra superiore nel terminale</string>
     <string name="top_bar_hint">Se è nascosta, tocca il terminale per mostrare il pulsante del menu</string>
+    <string name="ip_version">Versione IP</string>
+    <string name="ip_auto">Automatica (prima IPv6)</string>
+    <string name="ip_v4">Solo IPv4</string>
+    <string name="ip_v6">Solo IPv6</string>
+    <string name="no_ipv4">L’host non ha un indirizzo IPv4</string>
+    <string name="no_ipv6">L’host non ha un indirizzo IPv6</string>
+    <string name="dns_servers">Server DNS</string>
+    <string name="dns_hint">Vuoto: DNS di sistema. Indirizzi IP separati da virgole: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">I server DNS non conoscono questo host</string>
+    <string name="dns_no_answer">I server DNS non rispondono</string>
     <plurals name="active"><item quantity="one">%d connessione attiva</item><item quantity="many">%d di connessioni attive</item><item quantity="other">%d connessioni attive</item></plurals>
 </resources>

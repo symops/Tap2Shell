@@ -19,6 +19,7 @@ import com.termux.terminal.TerminalSessionClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.IOException
+import java.net.InetAddress
 
 enum class State { CONNECTING, CONNECTED, CLOSED }
 
@@ -30,7 +31,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     val view get() = host?.terminal
 
     override fun onConnected() {
-        state.value = State.CONNECTED
+        state.value = State.CONNECTED; if (connectedAt == 0L) connectedAt = SystemClock.elapsedRealtime()
         if (!snippet.isNullOrBlank()) send(snippet)
     }
     private fun note(id: Int) = "\r\n\u001b[0;33m[" + app.getString(id) + "]\u001b[0m\r\n"
@@ -42,6 +43,16 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     /** Snippet text: every line ends with Enter. */
     fun send(text: String) = (host?.scrollToBottom() ?: Unit).let { terminal.write(text.trimEnd('\n', '\r').replace("\r\n", "\n").replace('\n', '\r') + "\r") }
 
+    /** Normal end; without replay, so a finished session can still be opened from the list. */
+    val ended = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var connectedAt = 0L
+    /**
+     * A normal exit, as opposed to a drop or an error, which must stay on screen. The exit code of a shell is that of its last command, so it means
+     * nothing by itself; but a shell that fails at once (a disabled account) or a failed mosh-client leaves a message worth reading.
+     */
+    private fun endedByUser(exitCode: Int, error: String?) = error == null && connectedAt != 0L &&
+        (exitCode == 0 || (connection?.type != Protocol.MOSH && SystemClock.elapsedRealtime() - connectedAt > 3000))
+
     override fun onClosed(exitCode: Int, error: String?) {
         state.value = State.CLOSED
         terminal.print("\r\n\u001b[0;33m[" + when {
@@ -49,7 +60,8 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
             exitCode != 0 -> app.getString(R.string.session_exit, exitCode)
             else -> app.getString(R.string.session_closed)
         } + "]\u001b[0m\r\n")
-        app.sessions.changed()
+        app.sessions.dropFinishedTwins(this); app.sessions.changed()
+        if (endedByUser(exitCode, error)) ended.tryEmit(Unit)
     }
     override fun onTextChanged(s: TerminalSession) { host?.onScreenUpdated() }
     override fun onTitleChanged(s: TerminalSession) {}
@@ -98,7 +110,9 @@ class Sessions(private val app: App) {
 
     val activeCount get() = terminals.value.count { it.state.value != State.CLOSED } + forwards.value.size + files.value.size
 
-    private fun env(owner: Any) = TransportEnv(app.prompts.prompter(owner), hostKeys)
+    /** Read at every connection, so a change of the setting also applies to reconnecting. */
+    private fun resolve(host: String) = DnsClient.parseServers(app.settings.prefs.value.dns).orEmpty().let { if (it.isEmpty()) InetAddress.getAllByName(host).toList() else DnsClient(it).resolve(host) }
+    private fun env(owner: Any) = TransportEnv(app.prompts.prompter(owner), hostKeys, ::resolve)
 
     suspend fun endpoint(c: Connection, seen: Set<Long> = emptySet()): Endpoint = withContext(Dispatchers.IO) {
         if (c.id != 0L && c.id in seen) throw IOException(app.getString(R.string.via_loop))
@@ -106,7 +120,7 @@ class Sessions(private val app: App) {
         val cred = try { Credentials(i?.username, Vault.openText(i?.password), i?.privateKey?.let(Vault::open), Vault.openText(i?.passphrase)) }
             catch (e: java.security.GeneralSecurityException) { throw IOException(app.getString(R.string.vault_error), e) }
         val via = c.viaId?.takeIf { c.type == Protocol.SSH || c.type == Protocol.MOSH }?.let { app.dao.connection(it) ?: throw IOException("via") }
-        Endpoint(c.host, c.port, cred, via?.let { endpoint(it, seen + c.id) }, c.legacyAlgorithms)
+        Endpoint(c.host, c.port, cred, via?.let { endpoint(it, seen + c.id) }, c.legacyAlgorithms, c.family)
     }
 
     /** [quickUser] is set for connections that are not in the list. */
@@ -118,12 +132,18 @@ class Sessions(private val app: App) {
         val provider = app.providers.getValue(c.type)
         val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s)) else {
             val prompter = Remembering(app.prompts.prompter(s))
-            Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, TransportEnv(prompter, hostKeys)) }
+            Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, TransportEnv(prompter, hostKeys, ::resolve)) }
         }
         s.terminal = TerminalSession(transport, app.settings.prefs.value.scrollback, s, s)
-        terminals.update { it + s }; changed()
+        terminals.update { it + s }; dropFinishedTwins(s); changed()
         if (c.id != 0L) { app.dao.touch(c.id, System.currentTimeMillis()); ConnectionsWidget.refresh(app) }
         return s
+    }
+
+    /** Of the finished sessions of one connection only the latest stays in the list, and none next to a new one. */
+    fun dropFinishedTwins(s: LiveSession) {
+        fun key(x: LiveSession) = x.connection?.id?.takeIf { it != 0L } ?: (x.connection?.type to x.title)
+        terminals.value.filter { it !== s && it.state.value == State.CLOSED && it.view == null && key(it) == key(s) }.forEach(::close)
     }
 
     fun close(s: LiveSession) {
@@ -141,7 +161,7 @@ class Sessions(private val app: App) {
             try {
                 val e = endpoint(app.dao.connection(f.connectionId) ?: return@launch)
                 while (true) {
-                    prompter.again(); val link = SshLink(e, TransportEnv(prompter, hostKeys)); live.link = link
+                    prompter.again(); val link = SshLink(e, TransportEnv(prompter, hostKeys, ::resolve)); live.link = link
                     try {
                         withContext(Dispatchers.IO) { runInterruptible { link.connect(); link.forward(ForwardSpec(f.mode, f.localPort, f.host, f.remotePort)) } }
                         live.state.value = State.CONNECTED; val since = SystemClock.elapsedRealtime()

@@ -189,5 +189,15 @@
     <string name="backup_done">Đã nhập xong</string>
     <string name="top_bar">Thanh trên cùng trong terminal</string>
     <string name="top_bar_hint">Khi ẩn, chạm vào terminal để hiện nút menu</string>
+    <string name="ip_version">Phiên bản IP</string>
+    <string name="ip_auto">Tự động (ưu tiên IPv6)</string>
+    <string name="ip_v4">Chỉ IPv4</string>
+    <string name="ip_v6">Chỉ IPv6</string>
+    <string name="no_ipv4">Máy chủ không có địa chỉ IPv4</string>
+    <string name="no_ipv6">Máy chủ không có địa chỉ IPv6</string>
+    <string name="dns_servers">Máy chủ DNS</string>
+    <string name="dns_hint">Để trống: DNS của hệ thống. Các địa chỉ IP cách nhau bằng dấu phẩy: 1.1.1.1, 2606:4700:4700::1111</string>
+    <string name="dns_not_found">Máy chủ DNS không biết máy chủ này</string>
+    <string name="dns_no_answer">Máy chủ DNS không trả lời</string>
     <plurals name="active"><item quantity="other">%d kết nối đang hoạt động</item></plurals>
 </resources>

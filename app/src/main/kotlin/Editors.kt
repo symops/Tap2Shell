@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.symo.tap2shell.data.*
 import com.symo.tap2shell.transport.ForwardMode
+import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
 import com.symo.tap2shell.transport.mosh.MoshProvider
 import com.symo.tap2shell.transport.ssh.KeyInfo
@@ -80,6 +81,7 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
         if (net) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Field(v.host, { c = v.copy(host = it) }, stringResource(R.string.address), Modifier.weight(1f)); Field(port, { port = it.filter(Char::isDigit).take(5) }, stringResource(R.string.port), Modifier.width(100.dp), number = true, error = !validPort(port))
         }
+        if (net && (v.viaId == null || !ssh)) Pick(stringResource(R.string.ip_version), listOf(IpFamily.AUTO to stringResource(R.string.ip_auto), IpFamily.V4 to stringResource(R.string.ip_v4), IpFamily.V6 to stringResource(R.string.ip_v6)), v.family) { c = v.copy(family = it) }
         if (v.type == Protocol.TELNET) Text(stringResource(R.string.telnet_warning), color = MaterialTheme.colorScheme.error)
         if (ssh) Pick(stringResource(R.string.identity), listOf<Pair<Long?, String>>(null to stringResource(R.string.ask_every_time)) + ids.map { it.id to it.name }, v.identityId, stringResource(R.string.new_item) to { act.nav.navigate("identity/0") }) { c = v.copy(identityId = it) }
         Pick(stringResource(R.string.group), listOf<Pair<Long?, String>>(null to stringResource(R.string.no_group)) + groups.map { it.id to it.name }, v.groupId, stringResource(R.string.new_item) to { newGroup = "" }) { c = v.copy(groupId = it) }
