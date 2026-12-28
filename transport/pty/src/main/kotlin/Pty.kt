@@ -16,7 +16,7 @@ internal object PtyNative {
     @JvmStatic external fun waitFor(pid: Int): Int
 }
 
-/** Запускает программу в псевдотерминале. Основа для локальной оболочки и mosh-client. */
+/** Runs a program in a pseudo-terminal. The basis of the local shell and mosh-client. */
 class PtyProcessTransport(
     private val argv: List<String>,
     private val env: Map<String, String>,
@@ -42,7 +42,7 @@ class PtyProcessTransport(
             val buf = ByteArray(16384); val input = FileInputStream(fd.fileDescriptor)
             try {
                 while (true) { val n = input.read(buf); if (n < 0) break; sink.onData(buf, 0, n) }
-            } catch (_: IOException) { /* EIO: все процессы закрыли терминал */ }
+            } catch (_: IOException) { /* EIO: all processes have closed the terminal */ }
             val code = PtyNative.waitFor(child)
             synchronized(lock) { pid = 0; closed = true; output = null; runCatching { fd.close() }; pfd = null }
             sink.onClosed(code, null)
@@ -58,7 +58,7 @@ class PtyProcessTransport(
         pfd?.let { PtyNative.resize(it.fd, size.cols, size.rows, size.widthPx, size.heightPx) }; Unit
     }
 
-    /** Завершает процесс; дескриптор закроет поток чтения, когда заберёт код выхода. */
+    /** Ends the process; the reader thread closes the descriptor after collecting the exit code. */
     override fun close() = synchronized(lock) {
         closed = true
         if (pid > 0) { runCatching { Os.kill(-pid, OsConstants.SIGHUP) }; runCatching { Os.kill(pid, OsConstants.SIGKILL) } }

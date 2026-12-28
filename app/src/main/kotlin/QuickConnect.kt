@@ -10,7 +10,7 @@ object QuickConnect {
     fun parse(text: String): Target? {
         var s = text.trim(); var type = Protocol.SSH
         Regex("^(ssh|mosh|telnet)://", RegexOption.IGNORE_CASE).find(s)?.let { type = Protocol.valueOf(it.groupValues[1].uppercase()); s = s.substring(it.range.last + 1).substringBefore('/') }
-        // Пароль в ссылке не принимаем; ;fingerprint=… из схемы ssh:// отбрасываем.
+        // Passwords in links are not accepted; ;fingerprint=… of the ssh:// scheme is dropped.
         val user = if ('@' in s) s.substringBeforeLast('@').substringBefore(';').substringBefore(':') else null
         val m = Regex("""^(?:\[([0-9A-Fa-f:.%a-z]+)]|([^\s\[\]:/@]+)|([0-9A-Fa-f:]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*))(?::(\d{1,5}))?$""").find(s.substringAfterLast('@')) ?: return null
         val host = m.groupValues.subList(1, 4).first { it.isNotEmpty() }

@@ -20,7 +20,7 @@ object Keys {
         return describe(p, o.toByteArray(), comment).also { p.dispose() }
     }
 
-    /** OpenSSH, PEM и PuTTY PPK. Бросает исключение, если это не закрытый ключ. */
+    /** OpenSSH, PEM and PuTTY PPK. Throws if this is not a private key. */
     fun parse(privateKey: ByteArray, passphrase: String?): KeyInfo {
         val p = KeyPair.load(JSch(), privateKey, null)
         val locked = p.isEncrypted

@@ -34,7 +34,7 @@ class SshTransport(private val spec: SessionSpec, env: TransportEnv) : TerminalT
                 val buf = ByteArray(16384); var error: String? = null
                 try { while (true) { val n = input.read(buf); if (n < 0) break; sink.onData(buf, 0, n) } }
                 catch (e: IOException) { if (!closed) error = e.message }
-                // Статус выхода приходит отдельным пакетом после EOF.
+                // The exit status arrives in a separate packet after EOF.
                 var i = 0; while (!ch.isClosed && i++ < 40) Thread.sleep(25)
                 val code = ch.exitStatus
                 if (!closed && error == null && code < 0) error = "connection lost"

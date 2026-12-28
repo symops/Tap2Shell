@@ -2,7 +2,7 @@ import java.util.Properties
 
 plugins { alias(libs.plugins.android.application); alias(libs.plugins.kotlin.compose) }
 
-// Ключ подписи: keystore.properties (storeFile, storePassword, keyAlias, keyPassword), в репозиторий не попадает.
+// Signing key: keystore.properties (storeFile, storePassword, keyAlias, keyPassword), never committed.
 val signing = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
 
 android {
@@ -34,13 +34,13 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     packaging {
-        jniLibs.useLegacyPackaging = true // mosh-client запускается как отдельная программа и должен лежать на диске
+        jniLibs.useLegacyPackaging = true // mosh-client runs as a separate program and must exist on disk
         resources.excludes += listOf("META-INF/versions/**", "META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*")
     }
 }
 dependencies {
     implementation(project(":data")); implementation(project(":terminal"))
-    // Реестр протоколов — App.kt; отключить протокол = убрать строку здесь и там.
+    // The protocol registry is App.kt; to drop a protocol, remove its line here and there.
     implementation(project(":transport:ssh")); implementation(project(":transport:telnet"))
     implementation(project(":transport:local")); implementation(project(":transport:mosh"))
     implementation(platform(libs.compose.bom))

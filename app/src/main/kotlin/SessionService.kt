@@ -8,7 +8,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.getSystemService
 
-/** Не даёт системе остановить процесс, пока есть живые соединения. */
+/** Keeps the system from stopping the process while there are live connections. */
 class SessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -16,7 +16,7 @@ class SessionService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, SessionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = app.sessions.activeCount
-        // Имён узлов в уведомлении нет: оно видно на экране блокировки.
+        // No host names in the notification: it is visible on the lock screen.
         ServiceCompat.startForeground(this, 1, NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(app.resources.getQuantityString(R.plurals.active, n, n)).setContentIntent(open).setOngoing(true)
             .addAction(0, app.getString(R.string.disconnect_all), stop).build(),

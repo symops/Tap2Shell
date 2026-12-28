@@ -22,7 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
-/** Предупреждает о включённых службах специальных возможностей, которые могут читать экран. */
+/** Warns about enabled accessibility services that can read the screen. */
 object ServiceWatch {
     data class Reader(val id: String, val label: String, val screenshots: Boolean)
 
@@ -39,11 +39,11 @@ object ServiceWatch {
             val m = c.getSystemService<AccessibilityManager>()
             val refresh = { found = readers(c) }; refresh()
             val l = AccessibilityManager.AccessibilityStateChangeListener { refresh() }; m?.addAccessibilityStateChangeListener(l)
-            // Общий признак не меняется, если одна служба уже работала и добавилась вторая.
+            // The global flag does not change when a second service joins one that is already running.
             val l33 = if (Build.VERSION.SDK_INT >= 33) AccessibilityManager.AccessibilityServicesStateChangeListener { refresh() }.also { m?.addAccessibilityServicesStateChangeListener(it) } else null
             onPauseOrDispose { m?.removeAccessibilityStateChangeListener(l); if (Build.VERSION.SDK_INT >= 33 && l33 != null) m?.removeAccessibilityServicesStateChangeListener(l33) }
         }
-        // До Android 13 нет события о добавлении второй службы, поэтому перепроверяем, пока экран открыт.
+        // Before Android 13 there is no event for a second service, so check again while the screen is open.
         val owner = LocalLifecycleOwner.current
         if (Build.VERSION.SDK_INT < 33 && p.warnAccessibility) LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { delay(3000); found = readers(c) } } }
         val alarm = found.filter { it.id !in p.trustedServices && it.id !in later }

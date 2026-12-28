@@ -15,7 +15,7 @@ class AppLock(private val settings: Settings) {
     private var hiddenAt = 0L
     fun onHidden() {
         hiddenAt = SystemClock.elapsedRealtime()
-        // Сразу при уходе, а не при возврате: иначе содержимое может мелькнуть.
+        // Lock when leaving, not when returning: otherwise the content could flash.
         settings.prefs.value.let { if (it.lock && it.lockAfterSec == 0) locked.value = true }
     }
     fun onShown() {
@@ -23,7 +23,7 @@ class AppLock(private val settings: Settings) {
         if (p.lock && hiddenAt != 0L && SystemClock.elapsedRealtime() - hiddenAt >= p.lockAfterSec * 1000L) locked.value = true
     }
 
-    /** При наличии своего PIN системный пароль не принимается: иначе PIN не имел бы смысла. */
+    /** With an app PIN set, the system credential is not accepted: otherwise the PIN would be pointless. */
     private fun kinds(pin: Boolean) = if (pin) BIOMETRIC_WEAK else BIOMETRIC_WEAK or DEVICE_CREDENTIAL
     fun systemAuthAvailable(a: FragmentActivity, pin: Boolean = settings.prefs.value.hasPin) =
         BiometricManager.from(a).canAuthenticate(kinds(pin)) == BiometricManager.BIOMETRIC_SUCCESS

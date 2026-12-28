@@ -1,25 +1,25 @@
 package com.symo.tap2shell.transport
 
-/** Размер псевдотерминала: в символах и в пикселях. */
+/** Pseudo-terminal size, in characters and in pixels. */
 data class PtySize(val cols: Int, val rows: Int, val widthPx: Int = 0, val heightPx: Int = 0)
 
 /**
- * Поток байтов между терминалом и удалённой (или локальной) оболочкой.
- * Протоколы реализуют только этот интерфейс, экран терминала о них ничего не знает.
+ * A byte stream between the terminal and a remote (or local) shell.
+ * Protocols implement only this interface; the terminal screen knows nothing about them.
  */
 interface TerminalTransport {
-    /** Вызывается один раз в фоновом потоке; может блокироваться и бросать исключения. */
+    /** Called once in a background thread; may block and throw. */
     fun start(size: PtySize, sink: Sink)
     fun write(data: ByteArray, offset: Int, length: Int)
     fun resize(size: PtySize)
-    /** Идемпотентно, допустимо из любого потока, в том числе во время [start]. */
+    /** Idempotent, allowed from any thread, including during [start]. */
     fun close()
-    /** Сеть телефона сменилась. Не должен блокировать; обязан закрыть соединение, адрес которого пропал. */
+    /** The phone's network has changed. Must not block; must close a connection whose address is gone. */
     fun networkChanged() {}
 
     interface Sink {
         fun onData(data: ByteArray, offset: Int, length: Int)
-        /** [error] == null — штатное завершение. */
+        /** [error] == null means a normal end. */
         fun onClosed(exitCode: Int, error: String?)
     }
 }
@@ -37,9 +37,9 @@ class Endpoint(
     val host: String,
     val port: Int,
     val credentials: Credentials = Credentials(),
-    /** Промежуточный узел (аналог ssh -J). */
+    /** Jump host (like ssh -J). */
     val via: Endpoint? = null,
-    /** Разрешить ssh-rsa/SHA-1 и CBC для старого оборудования. */
+    /** Allow ssh-rsa/SHA-1 and CBC for old equipment. */
     val legacyAlgorithms: Boolean = false,
 )
 
@@ -59,22 +59,22 @@ data class HostKeyInfo(val host: String, val type: String, val keyBase64: String
 
 interface HostKeyStore {
     fun find(host: String): List<HostKeyInfo>
-    /** Заменяет все ранее известные ключи узла. */
+    /** Replaces all previously known keys of the host. */
     fun replace(key: HostKeyInfo)
 }
 
-/** Вопросы пользователю. Вызывается из фоновых потоков и блокирует их до ответа. */
+/** Questions to the user. Called from background threads, which block until there is an answer. */
 interface Prompter {
-    /** null — пользователь отказался. */
+    /** null means the user refused. */
     fun askText(title: String, message: String, secret: Boolean): String?
-    /** [known] пуст для нового узла, непуст — если ключ изменился. */
+    /** [known] is empty for a new host and non-empty if the key has changed. */
     fun confirmHostKey(key: HostKeyInfo, known: List<HostKeyInfo>): Boolean
     fun showMessage(message: String) {}
 }
 
 class TransportEnv(val prompter: Prompter, val hostKeys: HostKeyStore)
 
-/** Точка подключения протокола к приложению: новый модуль = новая реализация + строка в реестре. */
+/** Where a protocol plugs into the app: a new module is a new implementation plus a line in the registry. */
 interface TransportProvider {
     val protocol: Protocol
     fun create(spec: SessionSpec, env: TransportEnv): TerminalTransport

@@ -50,7 +50,7 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
         for (u in uris) {
             val name = displayName(ctx, u); val t = Transfer(name); transfer = t; val target = c.join(d, name)
             try { withContext(Dispatchers.IO) {
-                // Существующий файл не перезаписываем молча.
+                // Never overwrite an existing file silently.
                 if (c.exists(target)) throw IOException(ctx.getString(R.string.file_exists, name))
                 ctx.contentResolver.openInputStream(u)!!.use { i -> c.upload(i, target) { t.bytes = it; !t.cancelled } }
             } } finally { transfer = null }
@@ -89,7 +89,7 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
     delete?.let { f -> Ask(stringResource(R.string.delete), f.path, stringResource(R.string.delete), { delete = null }) { delete = null; val d = dir!!; work { c -> withContext(Dispatchers.IO) { c.delete(f) }; show(c, d) } } }
 }
 
-/** Имя приходит от чужого приложения: оставляем только последний компонент пути. */
+/** The name comes from another app: keep only the last path component. */
 private fun displayName(c: android.content.Context, u: Uri): String {
     val n = c.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: u.lastPathSegment
     return n?.substringAfterLast('/')?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "file"

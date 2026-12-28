@@ -2,34 +2,34 @@ package com.symo.tap2shell.transport
 
 import java.io.IOException
 
-/** Ошибка, при которой повторять бесполезно: неверный пароль, отказ пользователя, чужой ключ узла. */
+/** An error that makes retrying pointless: wrong password, refusal by the user, unexpected host key. */
 class PermanentError(message: String?, cause: Throwable? = null) : IOException(message, cause)
 
 interface LinkMonitor {
     val online: Boolean
-    /** Растёт при каждой смене сети или адреса. */
+    /** Grows with every change of network or address. */
     val changes: Int
-    /** [f] вызывается при смене сети и не должна блокировать; возвращает отписку. */
+    /** [f] is called when the network changes and must not block; returns an unsubscribe function. */
     fun listen(f: () -> Unit): () -> Unit
 }
 
 object Backoff {
     const val LIMIT = 20
-    /** Соединение, прожившее меньше, не обнуляет счётчик попыток: иначе узел, который сразу рвёт связь, опрашивался бы без пауз. */
+    /** A connection that lived less than this does not reset the attempt counter: otherwise a host that drops connections at once would be polled without pauses. */
     const val STABLE_MS = 30_000L
     fun delayMs(attempt: Int): Long = longArrayOf(0, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000).let { it[attempt.coerceIn(0, it.size - 1)] }
 }
 
 /**
- * Восстанавливает оборванное соединение, не закрывая сеанс терминала: история на экране сохраняется.
- * Первое подключение не повторяется, штатный выход (error == null) не считается обрывом.
+ * Restores a broken connection without closing the terminal session, so the history on the screen is kept.
+ * The first connection is not retried; a normal exit (error == null) is not treated as a drop.
  */
 class Reconnecting(
     private val enabled: () -> Boolean, private val net: LinkMonitor, private val events: Events, private val create: () -> TerminalTransport,
 ) : TerminalTransport {
-    /** Вызывается в фоновых потоках. */
+    /** Called in background threads. */
     interface Events {
-        /** Возвращает сообщение для экрана терминала. */
+        /** Returns a message for the terminal screen. */
         fun lost(): String
         fun greeting(): String
         fun restored()
@@ -67,7 +67,7 @@ class Reconnecting(
         synchronized(lock) { since = System.nanoTime() }
     }
 
-    /** Работает в потоке чтения прежнего соединения. */
+    /** Runs in the reader thread of the previous connection. */
     private fun restore(sink: TerminalTransport.Sink, error: String) {
         var last = error
         synchronized(lock) { if (System.nanoTime() - since > Backoff.STABLE_MS * 1_000_000) attempt = 0 }
@@ -76,7 +76,7 @@ class Reconnecting(
         while (attempt < Backoff.LIMIT) {
             synchronized(lock) {
                 val end = System.nanoTime() + Backoff.delayMs(attempt) * 1_000_000
-                // Без сети не пробуем вовсе и попытки не тратим; смена сети прерывает паузу.
+                // Without a network, do not try at all and do not use up attempts; a network change ends the pause.
                 while (!closed && net.changes == seen && (!net.online || System.nanoTime() < end))
                     lock.wait(if (net.online) ((end - System.nanoTime()) / 1_000_000).coerceIn(1, 30_000) else 30_000)
                 if (net.changes != seen) { seen = net.changes; attempt = 0 }
@@ -99,14 +99,14 @@ class Reconnecting(
     override fun close() { synchronized(lock) { closed = true; lock.notifyAll(); inner }?.close(); unlisten() }
 
     private companion object {
-        /** Обрыв мог застать vim или tmux: прерываем недочитанную команду, выходим из второго экрана, выключаем мышь и прочие режимы. */
+        /** The drop may have hit vim or tmux: abort an unfinished sequence, leave the alternate screen, turn off the mouse and other modes. */
         const val RESET = "\u0018\u001b[?1049l\u001b7\u001b[r\u001b8\u001b[?1l\u001b>\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l\u001b[?25h\u001b[0m"
     }
 }
 
 /**
- * Помнит введённые пароли до закрытия сеанса, чтобы не спрашивать их при каждом переподключении.
- * Подставляет по одному разу за попытку; коды 2FA не запоминает.
+ * Remembers entered passwords until the session is closed, so as not to ask for them on every reconnection.
+ * Supplies each one once per attempt; does not remember 2FA codes.
  */
 class Remembering(private val real: Prompter) : Prompter by real {
     private val said = HashMap<String, String>()

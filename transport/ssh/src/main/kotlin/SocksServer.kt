@@ -10,7 +10,7 @@ import java.net.Socket
 import java.util.Collections
 import kotlin.concurrent.thread
 
-/** SOCKS5 (CONNECT, без аутентификации), слушает только 127.0.0.1. Имена разрешает удалённая сторона. */
+/** SOCKS5 (CONNECT, no authentication), listens on 127.0.0.1 only. The remote side resolves names. */
 internal class SocksServer(port: Int, private val dial: (String, Int) -> SshLink.Tunnel) : Closeable {
     private val server = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port)) }
     private val clients = Collections.synchronizedSet(HashSet<Socket>())

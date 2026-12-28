@@ -8,7 +8,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** AES-256-GCM; ключ создаётся в Android Keystore и не покидает его. Формат: IV (12 байт) + шифртекст. */
+/** AES-256-GCM; the key is created in the Android Keystore and never leaves it. Format: IV (12 bytes) + ciphertext. */
 object Vault {
     private const val ALIAS = "tap2shell-secrets"
 

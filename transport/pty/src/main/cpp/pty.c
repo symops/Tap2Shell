@@ -24,14 +24,14 @@ static char **to_argv(JNIEnv *env, jobjectArray a) {
 }
 static void free_argv(char **a) { if (a) { for (char **p = a; *p; p++) free(*p); free(a); } }
 
-/* Возвращает {fd, pid} либо {-errno, 0}. */
+/* Returns {fd, pid} or {-errno, 0}. */
 JNIEXPORT jintArray JNICALL Java_com_symo_tap2shell_transport_pty_PtyNative_spawn(
         JNIEnv *env, jclass cls, jobjectArray jargv, jobjectArray jenv, jstring jcwd,
         jint cols, jint rows, jint w, jint h) {
     (void) cls;
     jint out[2] = {0, 0};
     char name[64];
-    /* Вся память выделяется до fork(): в потомке многопоточного процесса malloc небезопасен. */
+    /* All memory is allocated before fork(): malloc is unsafe in the child of a multithreaded process. */
     char **argv = to_argv(env, jargv), **envp = to_argv(env, jenv);
     const char *cwd = (*env)->GetStringUTFChars(env, jcwd, NULL);
     int fd = open("/dev/ptmx", O_RDWR | O_CLOEXEC);
@@ -60,7 +60,7 @@ JNIEXPORT jintArray JNICALL Java_com_symo_tap2shell_transport_pty_PtyNative_spaw
             if (pts < 0) _exit(126);
             dup2(pts, 0); dup2(pts, 1); dup2(pts, 2);
             for (int i = 3; i < 1024; i++) close(i);
-            if (chdir(cwd)) { /* останемся в текущем каталоге */ }
+            if (chdir(cwd)) { /* stay in the current directory */ }
             execve(argv[0], argv, envp);
             _exit(127);
         } else {

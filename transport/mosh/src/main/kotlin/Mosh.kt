@@ -13,12 +13,12 @@ class MoshProvider(private val context: Context) : TransportProvider {
 
     companion object {
         const val DEFAULT_COMMAND = "mosh-server new -s -c 256 -l LANG=C.UTF-8"
-        /** Версии вшитых нативных библиотек, например «openssl=3.5.10». */
+        /** Versions of the bundled native libraries, such as "openssl=3.5.10". */
         fun nativeVersions(c: Context): List<String> = c.assets.open("native-versions.txt").bufferedReader().readLines().filter { it.isNotBlank() }
     }
 }
 
-/** По SSH запускает mosh-server, затем переключается на mosh-client (UDP). */
+/** Starts mosh-server over SSH, then switches to mosh-client (UDP). */
 private class MoshTransport(private val context: Context, private val spec: SessionSpec, private val env: TransportEnv) : TerminalTransport {
     private val lock = Any()
     private var closed = false

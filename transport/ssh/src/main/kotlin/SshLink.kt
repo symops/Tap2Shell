@@ -12,7 +12,7 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.util.Base64
 
-/** Аутентифицированное SSH-соединение, при необходимости через цепочку промежуточных узлов. */
+/** An authenticated SSH connection, through a chain of jump hosts if needed. */
 class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : Closeable {
     private val jsch = JSch()
     private val parent = endpoint.via?.let { SshLink(it, env) }
@@ -20,12 +20,12 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
     @Volatile private var closed = false
     @Volatile private var session: Session? = null
 
-    /** IP узла; null, если соединение идёт через промежуточный узел. */
+    /** IP of the host; null if the connection goes through a jump host. */
     @Volatile var remoteAddress: String? = null
         private set
     val isConnected get() = session?.isConnected == true
     @Volatile private var socket: Socket? = null
-    /** Адрес, с которого установлено соединение, у телефона исчез: ответов уже не будет, ждать тайм-аута незачем. */
+    /** The phone no longer has the address this connection was made from: no replies will come, so there is no point in waiting for a timeout. */
     val orphaned: Boolean get() = parent?.orphaned ?: socket?.localAddress?.let { a -> !a.isLoopbackAddress && runCatching { NetworkInterface.getByInetAddress(a) == null }.getOrDefault(false) } ?: false
 
     fun connect() {
@@ -37,7 +37,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         if (c.privateKey != null) addKey(c)
         jsch.hostKeyRepository = Repository()
         val s = jsch.getSession(user, endpoint.host, endpoint.port)
-        s.setConfig("StrictHostKeyChecking", "yes") // решение принимает Repository.check()
+        s.setConfig("StrictHostKeyChecking", "yes") // the decision is made in Repository.check()
         s.setConfig("PreferredAuthentications", "publickey,keyboard-interactive,password")
         s.setConfig("MaxAuthTries", "6")
         if (endpoint.legacyAlgorithms) {
@@ -87,7 +87,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
 
     internal fun open(): Session = session?.takeIf { it.isConnected } ?: throw IOException("not connected")
 
-    /** [pty] нужен программам, которые проверяют терминал (например, mosh-server 1.2). */
+    /** [pty] is for programs that check for a terminal (such as mosh-server 1.2). */
     fun exec(command: String, timeoutMs: Int, pty: PtySize? = null): String {
         val ch = open().openChannel("exec") as ChannelExec
         val out = ByteArrayOutputStream()
@@ -172,10 +172,10 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun remove(host: String?, type: String?, key: ByteArray?) {}
         override fun getKnownHostsRepositoryID() = "tap2shell"
         override fun getHostKey(): Array<HostKey> = emptyArray()
-        // По этому списку JSch ставит вперёд уже известный тип ключа.
+        // JSch uses this list to put the already known key type first.
         override fun getHostKey(host: String?, type: String?): Array<HostKey> = env.hostKeys.find(host ?: return emptyArray())
             .filter { type == null || it.type == type }
-            // Нечитаемая запись не должна обрывать вход невнятной ошибкой: check() сравнит ключи и предупредит.
+            // An unreadable record must not break the login with an obscure error: check() compares the keys and warns.
             .mapNotNull { runCatching { HostKey(host, Base64.getDecoder().decode(it.keyBase64)) }.getOrNull() }.toTypedArray()
     }
 
@@ -194,7 +194,7 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         override fun promptYesNo(message: String?) = false
         override fun showMessage(message: String) = env.prompter.showMessage(message)
         override fun promptKeyboardInteractive(dest: String?, name: String?, instr: String?, prompt: Array<String>, echo: BooleanArray): Array<String>? {
-            // Сохранённый пароль подставляем один раз и только в явный запрос пароля, но не в запрос кода 2FA.
+            // Supply the saved password once and only for an explicit password prompt, never for a 2FA code prompt.
             if (prompt.size == 1 && !echo[0] && forKeyboard != null && prompt[0].contains("password", true))
                 return arrayOf(forKeyboard!!).also { forKeyboard = null; forPassword = null }
             val title = "$user@${endpoint.host}"

@@ -5,7 +5,7 @@ import com.symo.tap2shell.transport.*
 import com.symo.tap2shell.transport.pty.PtyProcessTransport
 import java.io.File
 
-/** Системная оболочка Android с правами приложения. */
+/** The Android system shell with the permissions of the app. */
 class LocalProvider(private val context: Context) : TransportProvider {
     override val protocol = Protocol.LOCAL
     override fun create(spec: SessionSpec, env: TransportEnv): TerminalTransport {

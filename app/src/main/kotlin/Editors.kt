@@ -115,7 +115,7 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
     Editor(act, id == 0L, R.string.identity, name.isNotBlank() || user.isNotBlank(), { app.dao.delete(old!!) }, {
         withContext(Dispatchers.Default) {
             var k = key
-            // С паролем проверяем ключ сразу, чтобы ошибка не всплыла при подключении.
+            // Check a key with its passphrase now, so that an error does not surface when connecting.
             if (k != null && k.encrypted && phrase.isNotEmpty()) k = runCatching { Keys.parse(k!!.privateKey, phrase) }.getOrElse { error(ctx.getString(R.string.bad_passphrase)) }
             app.dao.save(Identity(id, name.ifBlank { user }.trim(), user.trim(), Vault.seal(pass), k?.privateKey?.let(Vault::seal), Vault.seal(phrase.takeIf { k?.encrypted == true }), k?.publicKey, k?.fingerprint))
         }
@@ -153,7 +153,7 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
     LaunchedEffect(id) { if (id != 0L) app.dao.forward(id)?.let { s = it; lp = it.localPort.toString(); rp = it.remotePort.toString() } }
     val v = s ?: return
     val hosts by remember { app.dao.connections() }.collectAsStateWithLifecycle(emptyList()); val socks = v.mode == ForwardMode.SOCKS
-    // Порты ниже 1024 приложению на Android недоступны.
+    // Android apps cannot use ports below 1024.
     val lpOk = validPort(lp) && (v.mode == ForwardMode.REMOTE || lp.toInt() >= 1024); val rpOk = socks || validPort(rp)
     Editor(act, id == 0L, R.string.forward, v.connectionId != 0L && lpOk && rpOk && v.host.isNotBlank(), { app.sessions.stopForward(id); app.dao.delete(v) },
         { app.sessions.stopForward(id); app.dao.save(v.copy(localPort = lp.toInt(), remotePort = if (socks) 0 else rp.toInt(), host = v.host.trim())) }) {

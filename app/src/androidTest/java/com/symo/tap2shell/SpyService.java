@@ -11,12 +11,12 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
-/** Раз в секунду пишет в журнал T2SSPY, что видит. На Java и без Kotlin: в процессе тестового APK его библиотек нет. */
+/** Logs what it sees to T2SSPY once a second. In Java, not Kotlin: the process of the test APK does not have the Kotlin libraries. */
 public class SpyService extends AccessibilityService {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final StringBuilder events = new StringBuilder();
     @Override protected void onServiceConnected() { h.post(this::look); }
-    // Иначе отключённый экземпляр продолжит писать в журнал ошибки за новый.
+    // Otherwise a disconnected instance would keep logging errors for the new one.
     @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacksAndMessages(null); return super.onUnbind(i); }
     @Override public void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
     private void look() {

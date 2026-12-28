@@ -13,26 +13,26 @@ import javax.crypto.spec.PBEKeySpec
 enum class VolumeKeys { SYSTEM, FONT_SIZE, ARROWS }
 
 data class Prefs(
-    val darkTheme: Int = 0, // 0 — как в системе, 1 — светлая, 2 — тёмная
+    val darkTheme: Int = 0, // 0: as in the system, 1: light, 2: dark
     val terminalTheme: String = "dark", val fontSize: Int = 14, val scrollback: Int = 5000, val keepScreenOn: Boolean = true,
     val volumeKeys: VolumeKeys = VolumeKeys.FONT_SIZE, val bell: Boolean = true, val extraKeys: Boolean = true,
     val lock: Boolean = false, val lockAfterSec: Int = 60, val hasPin: Boolean = false,
-    /** FLAG_SECURE: снимки, запись экрана, трансляция, миниатюра в «Недавних». */
+    /** FLAG_SECURE: screenshots, recording, casting, preview in Recents. */
     val blockScreenshots: Boolean = true,
-    /** Содержимое окон не отдаётся службам специальных возможностей (включая TalkBack). */
+    /** Window content is not exposed to accessibility services (including TalkBack). */
     val hideFromAccessibility: Boolean = true,
-    /** Предупреждать о службах, которые могут читать экран. */
+    /** Warn about services that can read the screen. */
     val warnAccessibility: Boolean = true,
     val trustedServices: Set<String> = emptySet(),
-    /** Отдавать текст терминала службам спец. возможностей: нужно TalkBack, но виден он будет любой службе. */
+    /** Expose terminal text to accessibility services: TalkBack needs it, but any other service will see it too. */
     val speakTerminal: Boolean = false,
-    /** Код языка или пусто — как в системе. С Android 13 не используется: выбор хранит система. */
+    /** Language code, or empty for the system language. Not used since Android 13, where the system stores the choice. */
     val language: String = "",
-    /** См. [KeyLayout]. */
+    /** See [KeyLayout]. */
     val keys: String = KeyLayout.DEFAULT,
-    /** Переподключать SSH и пробросы после обрыва и смены сети. */
+    /** Reconnect SSH and forwards after a dropped connection or a network change. */
     val reconnect: Boolean = true,
-    /** Верхняя панель терминала; без неё меню вызывается касанием. */
+    /** The top bar of the terminal; without it, a tap brings up the menu. */
     val topBar: Boolean = false,
 )
 
@@ -57,7 +57,7 @@ class Settings(c: Context) {
         state.value = read()
     }
 
-    // --- PIN: PBKDF2 + задержка после серии ошибок (переживает перезапуск) ---
+    // --- PIN: PBKDF2 plus a delay after repeated errors (survives a restart) ---
     private fun hash(pin: String, salt: ByteArray) = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pin.toCharArray(), salt, 210_000, 256)).encoded
     fun setPin(pin: String?) {
         val e = sp.edit().remove("pinFails").remove("pinUntil")

@@ -25,7 +25,7 @@ enum class State { CONNECTING, CONNECTED, CLOSED }
 class LiveSession(val id: Long, val title: String, val connection: Connection?, val snippet: String?) : TerminalSessionClient, TerminalSession.StateListener, Reconnecting.Events {
     val state = MutableStateFlow(State.CONNECTING)
     lateinit var terminal: TerminalSession
-    /** Экран, показывающий сессию сейчас. */
+    /** The view showing the session now. */
     var host: com.termux.view.TerminalHost? = null
     val view get() = host?.terminal
 
@@ -36,10 +36,10 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     private fun note(id: Int) = "\r\n\u001b[0;33m[" + app.getString(id) + "]\u001b[0m\r\n"
     override fun lost(): String { onMain { state.value = State.CONNECTING }; return note(R.string.reconnecting) }
     override fun greeting() = note(R.string.reconnected)
-    /** Новый вход — новая оболочка, поэтому «выполнить после входа» (например, tmux attach) срабатывает снова. */
+    /** A new login is a new shell, so the command to run after login (such as tmux attach) runs again. */
     override fun restored() = onMain { onConnected() }
     private fun onMain(f: () -> Unit) { app.scope.launch(Dispatchers.Main) { if (state.value != State.CLOSED) f() } }
-    /** Текст сниппета: каждая строка завершается Enter. */
+    /** Snippet text: every line ends with Enter. */
     fun send(text: String) = (host?.scrollToBottom() ?: Unit).let { terminal.write(text.trimEnd('\n', '\r').replace("\r\n", "\n").replace('\n', '\r') + "\r") }
 
     override fun onClosed(exitCode: Int, error: String?) {
@@ -55,7 +55,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     override fun onTitleChanged(s: TerminalSession) {}
     override fun onSessionFinished(s: TerminalSession) {}
     override fun onCopyTextToClipboard(s: TerminalSession, text: String?) {
-        // OSC 52 приходит с сервера: принимаем, только пока сессия на экране.
+        // OSC 52 comes from the server: accept it only while the session is on screen.
         if (text != null && view != null) app.getSystemService<ClipboardManager>()?.setPrimaryClip(ClipData.newPlainText("terminal", text))
     }
     override fun onPasteTextFromClipboard(s: TerminalSession?) = paste()
@@ -73,7 +73,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     override fun getTerminalCursorStyle(): Int? = null
     override fun logError(t: String?, m: String?) { Log.e(t, m.orEmpty()) }
     override fun logWarn(t: String?, m: String?) { Log.w(t, m.orEmpty()) }
-    // Отладочные сообщения эмулятора могут содержать вводимый текст — в журнал их не пишем.
+    // Debug messages of the emulator may contain typed text, so they are not logged.
     override fun logInfo(t: String?, m: String?) {}
     override fun logDebug(t: String?, m: String?) {}
     override fun logVerbose(t: String?, m: String?) {}
@@ -87,7 +87,7 @@ class LiveForward(val forward: PortForward) { val state = MutableStateFlow(State
 
 class LiveSftp(val connection: Connection) { var link: SshLink? = null; var client: SftpClient? = null }
 
-/** Все живые соединения приложения. Вызывать из главного потока. */
+/** All live connections of the app. Call from the main thread. */
 class Sessions(private val app: App) {
     val terminals = MutableStateFlow<List<LiveSession>>(emptyList())
     val forwards = MutableStateFlow<Map<Long, LiveForward>>(emptyMap())
@@ -109,7 +109,7 @@ class Sessions(private val app: App) {
         Endpoint(c.host, c.port, cred, via?.let { endpoint(it, seen + c.id) }, c.legacyAlgorithms)
     }
 
-    /** [quickUser] задан для подключений, которых нет в списке. */
+    /** [quickUser] is set for connections that are not in the list. */
     suspend fun open(c: Connection, quickUser: String? = null): LiveSession {
         val e = if (c.type == Protocol.LOCAL) null else endpoint(c).let { if (quickUser == null) it else Endpoint(it.host, it.port, Credentials(quickUser)) }
         val snippet = c.snippetId?.takeIf { c.type != Protocol.TELNET }?.let { app.dao.snippet(it)?.content }
@@ -153,7 +153,7 @@ class Sessions(private val app: App) {
                         if (!again()) { errors.tryEmit(app.getString(R.string.forward_lost, f.name.ifBlank { f.localPort.toString() })); return@launch }
                     } catch (x: CancellationException) { throw x
                     } catch (x: Exception) { if (!worked || x is PermanentError || !again()) throw x }
-                    // Закрываем до новой попытки: иначе прежний порт ещё занят.
+                    // Close before the next attempt: otherwise the old port is still in use.
                     withContext(NonCancellable + Dispatchers.IO) { link.close() }
                     live.state.value = State.CONNECTING; app.network.pause(Backoff.delayMs(attempt++))
                 }
@@ -176,7 +176,7 @@ class Sessions(private val app: App) {
 
     fun closeAll() { terminals.value.forEach(::close); forwards.value.keys.forEach(::stopForward); files.value.forEach(::closeSftp) }
 
-    /** Сервис нужен ровно пока есть живые соединения. */
+    /** The service is needed exactly as long as there are live connections. */
     fun changed() {
         val i = Intent(app, SessionService::class.java)
         if (activeCount > 0) runCatching { ContextCompat.startForegroundService(app, i) }.onFailure { Log.w("Sessions", it) } else app.stopService(i)

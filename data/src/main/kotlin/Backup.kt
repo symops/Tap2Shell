@@ -16,9 +16,9 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Перенос данных между телефонами. Файл: «T2SB», версия (1 байт), число итераций PBKDF2-SHA256 (4), соль (16), IV (12),
- * затем JSON под AES-256-GCM. Заголовок защищён от подмены вместе с содержимым.
- * PIN, блокировка и настройки защиты в копию не входят: загрузка файла не должна ослаблять защиту.
+ * Moves data between phones. File: "T2SB", version (1 byte), PBKDF2-SHA256 iterations (4), salt (16), IV (12),
+ * then JSON under AES-256-GCM. The header is authenticated together with the content.
+ * The PIN, lock and security settings are not included: loading a file must not weaken the protection.
  */
 object Backup {
     class NotBackup : Exception()
@@ -52,10 +52,10 @@ object Backup {
     private fun <T> Iterable<T>.json(f: (T) -> Map<String, Any?>) = JSONArray(map { JSONObject(f(it)) })
     private fun port(n: Int, min: Int = 1) = n.also { require(it in min..65535) }
 
-    /** Учётная запись с открытыми секретами: живёт только в памяти. */
+    /** An identity with decrypted secrets: exists only in memory. */
     class Plain(val id: Long, val name: String, val username: String, val password: String?, val key: ByteArray?, val passphrase: String?, val publicKey: String?, val fingerprint: String?)
 
-    /** Разобранная и проверенная копия: до записи в базу известно, что она целая. */
+    /** A parsed and verified backup: known to be intact before anything is written to the database. */
     class Content(j: JSONObject) {
         val groups = j.rows("groups") { Group(it.getLong("id"), it.getString("name")) }
         val identities = j.rows("identities") { Plain(it.getLong("id"), it.getString("name"), it.getString("username"), it.text("password"), it.bytes("key"), it.text("passphrase"), it.text("publicKey"), it.text("fingerprint")) }
@@ -70,13 +70,13 @@ object Backup {
             bell = s.optBoolean("bell", p.bell), extraKeys = s.optBoolean("extra", p.extraKeys), keys = s.optString("keys", p.keys), reconnect = s.optBoolean("reconnect", p.reconnect), topBar = s.optBoolean("topBar", p.topBar))
         init {
             apply(Prefs())
-            // Потерянный или зацикленный промежуточный узел — повреждение: иначе соединение молча стало бы прямым.
+            // A missing or cyclic jump host means damage: otherwise the connection would silently become direct.
             val by = connections.associateBy { it.id }
             connections.forEach { c -> val seen = hashSetOf(c.id); var v = c.viaId; while (v != null) { require(seen.add(v)); v = by.getValue(v).viaId } }
         }
     }
 
-    /** Бросает GeneralSecurityException, если сохранённый секрет не расшифровать. */
+    /** Throws GeneralSecurityException if a stored secret cannot be decrypted. */
     suspend fun collect(dao: Dao, p: Prefs) = JSONObject(mapOf(
         "groups" to dao.allGroups().json { mapOf("id" to it.id, "name" to it.name) },
         "identities" to dao.allIdentities().json { mapOf("id" to it.id, "name" to it.name, "username" to it.username, "password" to Vault.openText(it.password), "key" to b64(it.privateKey?.let(Vault::open)), "passphrase" to Vault.openText(it.passphrase), "publicKey" to it.publicKey, "fingerprint" to it.fingerprint) },
@@ -88,7 +88,7 @@ object Backup {
         "settings" to JSONObject(mapOf("dark" to p.darkTheme, "term" to p.terminalTheme, "font" to p.fontSize, "rows" to p.scrollback, "screenOn" to p.keepScreenOn, "volume" to p.volumeKeys.name, "bell" to p.bell, "extra" to p.extraKeys, "keys" to p.keys, "reconnect" to p.reconnect, "topBar" to p.topBar)),
     ))
 
-    /** Целиком или никак. Без [replace] одинаковые записи не дублируются, а известные ключи узлов не меняются. */
+    /** All or nothing. Without [replace], equal records are not duplicated and known host keys do not change. */
     suspend fun restore(dao: Dao, c: Content, replace: Boolean) = dao.atomically {
         if (replace) { dao.clearForwards(); dao.unlinkConnections(); dao.clearConnections(); dao.clearIdentities(); dao.clearGroups(); dao.clearSnippets(); dao.clearHosts() }
         val oldGroups = dao.allGroups(); val groups = c.groups.associate { g -> g.id to (oldGroups.find { it.name == g.name }?.id ?: dao.save(g.copy(id = 0))) }
@@ -97,7 +97,7 @@ object Backup {
         val ids = c.identities.associate { i -> i.id to (oldIds.find { o -> o.name == i.name && o.username == i.username && o.publicKey == i.publicKey && same(o, i) }?.id
             ?: dao.save(Identity(0, i.name, i.username, Vault.seal(i.password), i.key?.let(Vault::seal), Vault.seal(i.passphrase), i.publicKey, i.fingerprint))) }
         val old = dao.allConnections(); val source = c.connections.associateBy { it.id }; val done = HashMap<Long, Long>()
-        /** Промежуточный узел сохраняется раньше того, кто через него ходит. */
+        /** A jump host is saved before the connections that go through it. */
         suspend fun put(x: Connection): Long = done[x.id] ?: run {
             val via = x.viaId?.let { put(source.getValue(it)) }
             val n = x.copy(id = 0, identityId = x.identityId?.let(ids::get), groupId = x.groupId?.let(groups::get), snippetId = x.snippetId?.let(snippets::get), viaId = via)

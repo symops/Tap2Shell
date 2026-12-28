@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ./testbed/run.sh <serial> [Класс[#метод]] [servers=…] — установить и прогнать автотесты.
+# ./testbed/run.sh <serial> [Class[#method]] [servers=…] installs the app and runs the automated tests.
 set -uo pipefail
 cd "$(dirname "$0")/.."; S=$1; C=${2:-}; V=${3:-}
 A="${ANDROID_HOME:-/srv/android/sdk}/platform-tools/adb -s $S"

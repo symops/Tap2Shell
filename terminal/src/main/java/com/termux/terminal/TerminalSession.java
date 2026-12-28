@@ -14,22 +14,22 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Замена одноимённого класса Termux: эмулятор связан не с локальным процессом, а с {@link TerminalTransport}.
- * Публичные методы совпадают с теми, что использует TerminalView. Эмулятор живёт только в главном потоке,
- * весь ввод-вывод — в фоновых.
+ * Replaces the Termux class of the same name: the emulator is backed by {@link TerminalTransport}, not a local process.
+ * Public methods match those used by TerminalView. The emulator lives only in the main thread,
+ * all I/O runs in background threads.
  */
 public final class TerminalSession extends TerminalOutput {
 
-    /** Состояние соединения; вызывается в главном потоке. */
+    /** Connection state; called in the main thread. */
     public interface StateListener {
         void onConnected();
         void onClosed(int exitCode, String error);
     }
 
     private static final int QUEUE = 256 * 1024;
-    /** За один проход разбираем не больше этого, чтобы поток вывода не блокировал касания. */
+    /** Process no more than this per pass, so that a flood of output does not block touches. */
     private static final int CHUNK = 2 * 1024;
-    /** Сколько подряд разбирать вывод в главном потоке: дольше — пропуск кадров при потоке вывода. */
+    /** How long to process output in the main thread at a stretch: any longer drops frames under heavy output. */
     private static final long SLICE_NS = 8_000_000;
 
     public final String mHandle = UUID.randomUUID().toString();
@@ -63,12 +63,12 @@ public final class TerminalSession extends TerminalOutput {
         if (emulator != null) emulator.updateTerminalSessionClient(c);
     }
 
-    /** Первый вызов создаёт эмулятор и начинает соединение. */
+    /** The first call creates the emulator and starts the connection. */
     public void updateSize(int columns, int rows, int cellWidth, int cellHeight) {
         PtySize size = new PtySize(columns, rows, columns * cellWidth, rows * cellHeight);
         if (emulator == null) {
             emulator = new TerminalEmulator(this, columns, rows, cellWidth, cellHeight, transcriptRows, client);
-            // Отдельный поток: пока соединение устанавливается, очередь io остаётся свободной для resize.
+            // A separate thread: the io queue stays free for resize while the connection is being established.
             new Thread(() -> connect(size), "terminal-connect").start();
         } else {
             emulator.resize(columns, rows, cellWidth, cellHeight);
@@ -121,8 +121,8 @@ public final class TerminalSession extends TerminalOutput {
 
     private void submit(ThrowingRunnable r) {
         try {
-            io.execute(() -> { try { r.run(); } catch (Exception ignored) { /* об обрыве сообщит поток чтения */ } });
-        } catch (RejectedExecutionException ignored) { /* сессия закрыта */ }
+            io.execute(() -> { try { r.run(); } catch (Exception ignored) { /* the reader thread will report the broken connection */ } });
+        } catch (RejectedExecutionException ignored) { /* the session is closed */ }
     }
     private interface ThrowingRunnable { void run() throws Exception; }
 
@@ -143,7 +143,7 @@ public final class TerminalSession extends TerminalOutput {
         write(utf8, 0, p);
     }
 
-    /** Локальное сообщение на экране терминала (узлу не отправляется). */
+    /** A local message on the terminal screen (not sent to the host). */
     public void print(String text) {
         if (emulator == null) return;
         byte[] b = text.getBytes(StandardCharsets.UTF_8);
@@ -153,7 +153,7 @@ public final class TerminalSession extends TerminalOutput {
 
     public void finishIfRunning() {
         if (running) new Thread(transport::close, "terminal-close").start();
-        // Закрытие до подключения не порождает onClosed у транспорта.
+        // Closing before the connection is made does not trigger onClosed in the transport.
         main.postDelayed(() -> finish(0, null), 1000);
     }
 

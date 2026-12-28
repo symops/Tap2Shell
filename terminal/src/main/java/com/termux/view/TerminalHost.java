@@ -22,12 +22,12 @@ import com.termux.terminal.WcWidth;
 import java.util.Arrays;
 
 /**
- * Обёртка над {@link TerminalView}, исправляющая поведение прокрутки без правки файлов Termux:
+ * Wraps {@link TerminalView} and fixes scrolling without editing the Termux files:
  * <ul>
- * <li>касание останавливает инерцию;</li>
- * <li>следующий взмах не теряется, пока идёт инерция предыдущего;</li>
- * <li>новый вывод не сбрасывает прокрутку, пока пользователь читает историю;</li>
- * <li>анимация клавиатуры приводит к одному пересчёту экрана, а не к пересчёту на каждый кадр.</li>
+ * <li>a touch stops the fling;</li>
+ * <li>the next fling is not lost while the previous one is still running;</li>
+ * <li>new output does not reset the scroll position while the user reads the history;</li>
+ * <li>the keyboard animation causes one screen resize instead of one per frame.</li>
  * </ul>
  */
 @SuppressLint("ViewConstructor")
@@ -48,17 +48,17 @@ public final class TerminalHost extends FrameLayout {
         terminal = new TerminalView(c, null);
         terminal.setAccessibilityDelegate(new Mute());
         addView(terminal);
-        terminal.setForeground(new Marks()); // рисуется вместе с терминалом, поэтому не отстаёт при прокрутке
+        terminal.setForeground(new Marks()); // drawn together with the terminal, so it does not lag behind when scrolling
     }
 
-    /** Отдавать ли текст терминала службам специальных возможностей. */
+    /** Whether to expose the terminal text to accessibility services. */
     public void setSpeakable(boolean on) {
         if (speakable == on) return;
         speakable = on;
         if (on) describe(); else terminal.setContentDescription(null);
     }
 
-    /** TerminalView при выделении текста сам пишет экран в описание, поэтому закрываем и узел, и события. */
+    /** During text selection TerminalView writes the screen into the description itself, so block both the node and the events. */
     private final class Mute extends AccessibilityDelegate {
         @Override public void onInitializeAccessibilityNodeInfo(View v, AccessibilityNodeInfo i) {
             super.onInitializeAccessibilityNodeInfo(v, i);
@@ -79,26 +79,26 @@ public final class TerminalHost extends FrameLayout {
         return super.dispatchTouchEvent(e);
     }
 
-    /** Вызывать вместо {@link TerminalView#onScreenUpdated()}. */
+    /** Call instead of {@link TerminalView#onScreenUpdated()}. */
     public void onScreenUpdated() {
         TerminalEmulator em = terminal.mEmulator;
         if (em == null) return;
         if (!query.isEmpty()) { shift(em.getScrollCounter()); searchLater(); }
         if (terminal.isSelectingText() || em.isAutoScrollDisabled()) { terminal.onScreenUpdated(); return; }
         int history = em.getScreen().getActiveTranscriptRows();
-        // Внизу идём за выводом; в истории сдвигаемся вместе с текстом, чтобы он стоял на месте.
+        // At the bottom, follow the output; in the history, move with the text so that it stays in place.
         if (terminal.mTopRow != 0) terminal.setTopRow(Math.max(-history, Math.min(0, terminal.mTopRow - em.getScrollCounter())));
         em.clearScrollCounter();
         terminal.invalidate();
-        // TerminalView собирал бы текст экрана для служб на каждую порцию вывода и тормозил прокрутку.
+        // TerminalView would collect the screen text for services on every chunk of output and slow down scrolling.
         if (speakable && !describeQueued && accessibility != null && accessibility.isEnabled()) { describeQueued = true; postDelayed(describe, DESCRIBE_MS); }
     }
 
-    // --- Поиск по экрану и истории ---
+    // --- Search in the screen and history ---
     private static final int MAX_FOUND = 10_000;
     private static final long RESEARCH_MS = 400;
     private String query = "";
-    /** По четыре числа на совпадение: строка и столбец начала, строка и столбец конца (не включая его). */
+    /** Four numbers per match: start row and column, end row and column (exclusive). */
     private int[] found = new int[64];
     private int count, current = -1;
     private boolean searchQueued;
@@ -107,20 +107,20 @@ public final class TerminalHost extends FrameLayout {
 
     public void setOnFound(Runnable r) { onFound = r; }
     public int getFoundCount() { return count; }
-    /** Номер выбранного совпадения от нуля или -1. */
+    /** Zero-based index of the selected match, or -1. */
     public int getFoundIndex() { return current; }
 
-    /** Без учёта регистра. Выбирается совпадение, ближайшее к низу экрана; пустая строка убирает подсветку. */
+    /** Ignores case. Selects the match nearest to the bottom of the screen; an empty string removes the highlight. */
     public void find(String q) {
         query = q; count = 0; current = -1; search();
         if (current >= 0) reveal();
     }
-    /** -1 — выше по истории, 1 — ниже; по кругу. */
+    /** -1 goes up the history, 1 goes down; wraps around. */
     public void step(int d) { if (count > 0) { current = Math.floorMod(current + d, count); reveal(); if (onFound != null) onFound.run(); } }
 
     private boolean resized, seen;
     private boolean visible() { return current >= 0 && terminal.mEmulator != null && found[current * 4 + 2] >= terminal.mTopRow && found[current * 4] < terminal.mTopRow + terminal.mEmulator.mRows; }
-    /** Клавиатура или поворот меняют номера строк: выбранное совпадение узнаём по порядку и, если его было видно, возвращаем на экран. */
+    /** The keyboard or a rotation changes row numbers: find the selected match by its order and, if it was visible, bring it back. */
     private final Runnable afterResize = () -> {
         if (query.isEmpty()) return;
         int fromEnd = count - current, was = current; search();
@@ -135,7 +135,7 @@ public final class TerminalHost extends FrameLayout {
             terminal.setTopRow(Math.max(-em.getScreen().getActiveTranscriptRows(), Math.min(0, row - em.mRows / 2)));
         terminal.invalidate();
     }
-    /** Вывод сдвинул строки вверх: до нового поиска двигаем и подсветку. */
+    /** Output has moved the rows up: move the highlight as well until the next search. */
     private void shift(int rows) { if (rows > 0) for (int i = 0; i < count; i++) { found[i * 4] -= rows; found[i * 4 + 2] -= rows; } }
     private void searchLater() { if (!query.isEmpty() && !searchQueued) { searchQueued = true; postDelayed(research, RESEARCH_MS); } }
 
@@ -157,7 +157,7 @@ public final class TerminalHost extends FrameLayout {
                     }
                     col += w;
                 }
-                if (b.getLineWrap(row) && row < em.mRows - 1) continue; // перенесённая строка — одно целое
+                if (b.getLineWrap(row) && row < em.mRows - 1) continue; // a wrapped line is a single unit
                 String s = line.toString(); line.setLength(0);
                 for (int i = 0, q = query.length(); i + q <= s.length() && count < MAX_FOUND; ) {
                     if (!s.regionMatches(true, i, query, 0, q)) { i++; continue; }
@@ -166,7 +166,7 @@ public final class TerminalHost extends FrameLayout {
                     count++; i += q;
                 }
             }
-            // Сохраняем выбранное совпадение, иначе — последнее не ниже экрана.
+            // Keep the selected match, otherwise take the last one not below the screen.
             int bottom = terminal.mTopRow + em.mRows;
             for (int i = 0; i < count; i++) {
                 int row = found[i * 4], col = found[i * 4 + 1];
@@ -208,7 +208,7 @@ public final class TerminalHost extends FrameLayout {
         if (appliedW == 0 || appliedH == 0) { appliedW = wantedW; appliedH = wantedH; }
         else if (appliedW != wantedW || appliedH != wantedH) postDelayed(applySize, SETTLE_MS);
         terminal.measure(View.MeasureSpec.makeMeasureSpec(appliedW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(appliedH, View.MeasureSpec.EXACTLY));
-        // До пересчёта держим видимыми нижние строки: там курсор.
+        // Keep the bottom rows visible until the resize: the cursor is there.
         terminal.layout(0, wantedH - appliedH, appliedW, wantedH);
         if (resized) { resized = false; post(afterResize); }
     }

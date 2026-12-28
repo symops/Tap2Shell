@@ -69,7 +69,7 @@ class TelnetTransport(private val host: String, private val port: Int, private v
 
     private fun negotiate(cmd: Int, opt: Int) {
         when (cmd) {
-            // Отвечаем только на смену состояния, иначе возможен бесконечный обмен.
+            // Reply only to a change of state, otherwise an endless exchange is possible.
             WILL -> if (opt == ECHO || opt == SGA || opt == BINARY) { if (remoteOn.add(opt)) send(IAC, DO, opt) } else send(IAC, DONT, opt)
             WONT -> if (remoteOn.remove(opt)) send(IAC, DONT, opt)
             DO -> if (opt == SGA || opt == TTYPE || opt == NAWS || opt == BINARY) {

@@ -29,7 +29,7 @@ class ReconnectingTest {
     private val net = Net(); private val made = LinkedBlockingQueue<Fake>(); private val plan = ConcurrentLinkedQueue<Exception>(); private val screen = Screen(); private val restored = Semaphore(0)
     @Volatile private var on = true
     private val r = Reconnecting({ on }, net, object : Reconnecting.Events { override fun lost() = "[lost]"; override fun greeting() = "[back]"; override fun restored() { restored.release() } }) { Fake(plan.poll()).also { made += it } }
-    private fun next() = made.poll(5, TimeUnit.SECONDS) ?: throw AssertionError("нет новой попытки")
+    private fun next() = made.poll(5, TimeUnit.SECONDS) ?: throw AssertionError("no new attempt")
 
     @Test fun restoresAndKeepsSession() {
         r.start(PtySize(80, 24), screen); val a = next(); a.say("one"); r.resize(PtySize(100, 30)); a.drop()
@@ -51,7 +51,7 @@ class ReconnectingTest {
     }
     @Test fun waitsForNetworkAndWakesOnChange() {
         r.start(PtySize(80, 24), screen); val a = next(); net.change(false); assertEquals(1, a.net); a.drop()
-        assertNull("попытка без сети", made.poll(1500, TimeUnit.MILLISECONDS)); val t = System.nanoTime(); net.change(true); next()
+        assertNull("attempt without a network", made.poll(1500, TimeUnit.MILLISECONDS)); val t = System.nanoTime(); net.change(true); next()
         assertTrue((System.nanoTime() - t) / 1_000_000 < 1000)
     }
     @Test fun closeInterruptsWaiting() {
@@ -59,12 +59,12 @@ class ReconnectingTest {
         assertEquals(0 to null, screen.end.get(2, TimeUnit.SECONDS)); assertNull(made.poll(300, TimeUnit.MILLISECONDS))
     }
     @Test fun flappingServerIsNotHammered() {
-        r.start(PtySize(80, 24), screen); next().drop(); next().also { Thread.sleep(50) }.drop(); assertNull("без паузы", made.poll(600, TimeUnit.MILLISECONDS)); next(); r.close()
+        r.start(PtySize(80, 24), screen); next().drop(); next().also { Thread.sleep(50) }.drop(); assertNull("no pause", made.poll(600, TimeUnit.MILLISECONDS)); next(); r.close()
     }
     @Test fun passwordsAreRememberedCodesAreNot() {
         val asked = ArrayList<String>()
         val p = Remembering(object : Prompter { override fun askText(title: String, message: String, secret: Boolean): String { asked += message; return "a${asked.size}" }; override fun confirmHostKey(key: HostKeyInfo, known: List<HostKeyInfo>) = false })
         p.again(); assertEquals("a1", p.askText("h", "Password", true)); assertEquals("a2", p.askText("h", "Password", true)); p.askText("h", "Verification code:", true)
-        p.again(); assertEquals("последний верный", "a2", p.askText("h", "Password", true)); assertEquals("повтор — спросить", "a4", p.askText("h", "Password", true)); assertEquals("a5", p.askText("h", "Verification code:", true))
+        p.again(); assertEquals("the last correct one", "a2", p.askText("h", "Password", true)); assertEquals("ask on a repeat", "a4", p.askText("h", "Password", true)); assertEquals("a5", p.askText("h", "Verification code:", true))
     }
 }

@@ -1,4 +1,4 @@
-# JSch создаёт алгоритмы по именам классов
+# JSch creates algorithms by class name
 -keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**
 -dontwarn org.bouncycastle.**

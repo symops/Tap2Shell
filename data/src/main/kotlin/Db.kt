@@ -13,7 +13,7 @@ interface Row { val id: Long }
 @Entity(tableName = "groups")
 data class Group(@PrimaryKey(autoGenerate = true) override val id: Long = 0, val name: String) : Row
 
-/** Секреты лежат только в зашифрованном виде, см. [Vault]. */
+/** Secrets are stored only encrypted, see [Vault]. */
 @Entity(tableName = "identities")
 class Identity(
     @PrimaryKey(autoGenerate = true) override val id: Long = 0, val name: String, val username: String = "",
@@ -29,7 +29,7 @@ data class Snippet(@PrimaryKey(autoGenerate = true) override val id: Long = 0, v
         ForeignKey(Identity::class, ["id"], ["identityId"], onDelete = ForeignKey.SET_NULL),
         ForeignKey(Group::class, ["id"], ["groupId"], onDelete = ForeignKey.SET_NULL),
         ForeignKey(Snippet::class, ["id"], ["snippetId"], onDelete = ForeignKey.SET_NULL),
-        // Без RESTRICT удаление промежуточного узла молча сделало бы соединение прямым.
+        // Without RESTRICT, deleting a jump host would silently make the connection direct.
         ForeignKey(Connection::class, ["id"], ["viaId"], onDelete = ForeignKey.RESTRICT)],
     indices = [Index("identityId"), Index("groupId"), Index("snippetId"), Index("viaId")])
 data class Connection(
@@ -76,7 +76,7 @@ interface Dao {
     @Query("SELECT * FROM forwards") suspend fun allForwards(): List<PortForward>
     @Query("SELECT * FROM host_keys") suspend fun allHosts(): List<KnownHost>
     @Query("DELETE FROM forwards") suspend fun clearForwards()
-    /** Перед [clearConnections]: ссылка на промежуточный узел не даёт его удалить. */
+    /** Call before [clearConnections]: a reference to a jump host prevents its deletion. */
     @Query("UPDATE connections SET viaId=NULL") suspend fun unlinkConnections()
     @Query("DELETE FROM connections") suspend fun clearConnections()
     @Query("DELETE FROM identities") suspend fun clearIdentities()

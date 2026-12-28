@@ -12,7 +12,7 @@ sealed class Prompt(val owner: Any) {
     fun cancel() { when (this) { is Text -> answer.complete(null); is HostKey -> answer.complete(false) } }
 }
 
-/** Очередь вопросов от фоновых потоков соединений; показывает их корень интерфейса. */
+/** Queue of questions from background connection threads, shown by the root of the interface. */
 class Prompts {
     val queue = MutableStateFlow<List<Prompt>>(emptyList())
     private fun <T> ask(p: Prompt, f: CompletableFuture<T>): T {

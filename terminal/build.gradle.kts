@@ -5,7 +5,7 @@ android {
     defaultConfig { minSdk = libs.versions.minSdk.get().toInt() }
     sourceSets["main"].java.directories.add("vendor/termux/java")
     sourceSets["main"].res.directories.add("vendor/termux/res")
-    lint { checkReleaseBuilds = false } // чужой код
+    lint { checkReleaseBuilds = false } // third-party code
 }
 dependencies {
     api(project(":transport:api"))

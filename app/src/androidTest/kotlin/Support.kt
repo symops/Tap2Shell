@@ -12,7 +12,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 val inst get() = InstrumentationRegistry.getInstrumentation()
-/** Без FLAG_DONT_SUPPRESS… система выключила бы прочие службы; нам важно только дерево. */
+/** Without FLAG_DONT_SUPPRESS… the system would turn off other services; only the tree matters here. */
 val ui: UiAutomation get() = inst.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 private val args get() = InstrumentationRegistry.getArguments()
 fun key(name: String): ByteArray = Base64.getDecoder().decode(args.getString(name)!!)
@@ -20,7 +20,7 @@ const val HOST = "10.0.2.2"
 const val USER = "tester"; const val PASS = "t2s-pass"
 
 class Server(val name: String, val base: Int)
-/** Стенд testbed/matrix.sh; аргумент servers=trixie,lenny ограничивает список. */
+/** The servers of testbed/matrix.sh; the argument servers=trixie,lenny limits the list. */
 val servers = listOf("lenny", "wheezy", "jessie", "stretch", "buster", "bullseye", "bookworm", "trixie").mapIndexed { i, n -> Server(n, 42000 + i * 10) }
     .filter { s -> args.getString("servers")?.split(',')?.contains(s.name) ?: true }
 
@@ -32,7 +32,7 @@ fun shell(cmd: String): String = android.os.ParcelFileDescriptor.AutoCloseInputS
 
 fun waitFor(what: String, ms: Long = 15_000, f: () -> Boolean) {
     val end = System.currentTimeMillis() + ms
-    while (!f()) { if (System.currentTimeMillis() > end) fail("не дождались: $what"); Thread.sleep(50) }
+    while (!f()) { if (System.currentTimeMillis() > end) fail("timed out: $what"); Thread.sleep(50) }
 }
 fun <T> onMain(f: () -> T): T { val r = CompletableFuture<T>(); Handler(Looper.getMainLooper()).post { try { r.complete(f()) } catch (e: Throwable) { r.completeExceptionally(e) } }; return r.get(20, TimeUnit.SECONDS) }
 
@@ -45,7 +45,7 @@ class Answers(private val password: String? = PASS) : Prompter, HostKeyStore {
     val env get() = TransportEnv(this, this)
 }
 
-/** Терминал без экрана: копит вывод транспорта. */
+/** A terminal without a screen: collects the output of the transport. */
 class Probe(private val t: TerminalTransport) : TerminalTransport.Sink {
     private val buf = StringBuilder(); val closed = CompletableFuture<Pair<Int, String?>>()
     val text get() = synchronized(buf) { buf.toString() }
@@ -53,5 +53,5 @@ class Probe(private val t: TerminalTransport) : TerminalTransport.Sink {
     override fun onClosed(exitCode: Int, error: String?) { closed.complete(exitCode to error) }
     fun start(c: Int = 80, r: Int = 24) = apply { t.start(PtySize(c, r), this) }
     fun type(s: String) = s.toByteArray().let { t.write(it, 0, it.size) }
-    fun expect(s: String, ms: Long = 15_000) = try { waitFor("«$s»", ms) { s in text } } catch (e: AssertionError) { throw AssertionError("${e.message}; получено: ${text.takeLast(400)}; закрытие: ${closed.getNow(null)}") }
+    fun expect(s: String, ms: Long = 15_000) = try { waitFor("\"$s\"", ms) { s in text } } catch (e: AssertionError) { throw AssertionError("${e.message}; received: ${text.takeLast(400)}; closed: ${closed.getNow(null)}") }
 }

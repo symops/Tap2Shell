@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- «Шпион» для проверки защиты: настоящая служба с максимальными правами -->
+        <!-- A "spy" to test the protection: a real service with the broadest access -->
         <service android:name="com.symo.tap2shell.SpyService" android:exported="true" android:label="T2S Spy" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/spy" />

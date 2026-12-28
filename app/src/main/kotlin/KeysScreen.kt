@@ -23,7 +23,7 @@ private val names = mapOf("ESC" to "Esc", "TAB" to "Tab", "CTRL" to "Ctrl", "ALT
     "PGUP" to "PgUp", "PGDN" to "PgDn", "INS" to "Ins", "DEL" to "Del", "ENTER" to "Enter", KeyLayout.PAGE to "Fn", KeyLayout.KEYBOARD to "⌨")
 fun keyLabel(k: String) = KeyLayout.textOf(k) ?: names[k] ?: k
 
-/** Клавиши над клавиатурой: нажатие на клавишу открывает её меню, «+» добавляет в конец ряда. */
+/** Keys above the keyboard: tapping a key opens its menu, "+" appends to the row. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun KeysScreen(act: Actions) {
     val p by app.settings.prefs.collectAsStateWithLifecycle(); val rows = remember(p.keys) { KeyLayout.parse(p.keys) }
@@ -52,7 +52,7 @@ fun keyLabel(k: String) = KeyLayout.textOf(k) ?: names[k] ?: k
         var own by remember { mutableStateOf("") }; fun put(k: String) { add = null; edit { it[r].add(k) } }
         AlertDialog({ add = null }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.add_key)) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                // До Android 9 фокус достаётся первому полю, и клавиатура закрывает кнопки: отдаём его пустому месту.
+                // Before Android 9 the first field gets the focus and the keyboard covers the buttons: give the focus to an empty spot.
                 Spacer(Modifier.size(1.dp).focusable())
                 Field(own, { own = it.replace("\n", "").take(KeyLayout.MAX_TEXT) }, stringResource(R.string.own_text))
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { (KeyLayout.NAMED + KeyLayout.SYMBOLS).forEach { k -> KeyChip(k, if (k == KeyLayout.PAGE) stringResource(R.string.next_page) else null) { put(k) } } }

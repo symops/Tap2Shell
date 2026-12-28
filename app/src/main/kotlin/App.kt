@@ -20,7 +20,7 @@ class App : Application() {
     val network by lazy { NetworkMonitor(this) }
     val lock by lazy { AppLock(settings) }
 
-    /** Реестр протоколов. */
+    /** Protocol registry. */
     val providers by lazy {
         listOf<TransportProvider>(SshProvider, TelnetProvider, MoshProvider(this), LocalProvider(this)).associateBy { it.protocol }
     }
@@ -28,7 +28,7 @@ class App : Application() {
 
     override fun onCreate() { super.onCreate(); instance = this; locales = resources.configuration.locales }
 
-    // --- Язык: до Android 13 система не меняет его для Application, подставляем ресурсы сами ---
+    // --- Language: before Android 13 the system does not change it for Application, so we supply the resources ---
     private var locales: LocaleList? = null
     private val translated = Translated { baseContext }
     override fun getResources(): Resources = if (android.os.Build.VERSION.SDK_INT >= 33) super.getResources() else translated.get(settings.prefs.value.language, super.getResources())
@@ -36,7 +36,7 @@ class App : Application() {
         super.onConfigurationChanged(c); translated.forget()
         if (c.locales != locales) { locales = c.locales; languageChanged() }
     }
-    /** Уведомление и виджет живут вне окна и сами не перерисуются. */
+    /** The notification and widget live outside the window and do not redraw themselves. */
     fun languageChanged() { sessions.changed(); ConnectionsWidget.refresh(this) }
     companion object { lateinit var instance: App private set }
 }

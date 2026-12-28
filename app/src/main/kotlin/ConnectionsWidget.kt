@@ -36,7 +36,7 @@ class ConnectionsWidget : GlanceAppWidget() {
 }
 class ConnectionsWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = ConnectionsWidget() }
 
-/** Точка входа виджета и ярлыков; не экспортируется. */
+/** Entry point for the widget and shortcuts; not exported. */
 class LaunchActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)

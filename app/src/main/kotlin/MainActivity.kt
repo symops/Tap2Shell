@@ -37,11 +37,11 @@ import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     companion object {
-        /** id подключения, которое просят открыть виджет или ярлык. */
+        /** Id of the connection that the widget or a shortcut asks to open. */
         val pending = MutableStateFlow<Long?>(null)
         @Volatile var visible = false
     }
-    val files = Files(this) // регистрация выбора файлов обязана пройти до onStart
+    val files = Files(this) // file pickers must be registered before onStart
     val quick = MutableStateFlow<QuickConnect.Target?>(null)
     private var asked: CompletableDeferred<Unit>? = null
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked?.complete(Unit) }
@@ -52,10 +52,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
-        ScreenGuard.apply(this, app.settings.prefs.value) // до первого кадра
+        ScreenGuard.apply(this, app.settings.prefs.value) // before the first frame
         lifecycleScope.launch { app.settings.prefs.collect { ScreenGuard.apply(this@MainActivity, it) } }
         if (state == null) handle(intent)
-        // До Android 9 фокус при запуске получает первое поле, и клавиатура открывается сама. Отдаём его корню окна.
+        // Before Android 9 the first field gets the focus at launch and the keyboard opens by itself. Give the focus to the window root.
         findViewById<android.view.ViewGroup>(android.R.id.content).run { descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; isFocusable = true; isFocusableInTouchMode = true }
         setContent { Root(this) }
     }
@@ -64,7 +64,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() { super.onStart(); visible = true; app.lock.onShown() }
     override fun onStop() { super.onStop(); visible = false; if (!isChangingConfigurations) app.lock.onHidden() }
 
-    /** Android 17 не пускает в локальную сеть без разрешения; отказ не мешает подключаться к узлам в интернете. */
+    /** Android 17 requires a permission for the local network; without it, hosts on the internet still work. */
     suspend fun ensurePermissions(network: Boolean) {
         val need = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
@@ -78,7 +78,7 @@ class MainActivity : FragmentActivity() {
     private var notifyAsked = false
 }
 
-/** Действия, общие для экранов. */
+/** Actions shared by the screens. */
 class Actions(private val a: MainActivity, val nav: NavHostController, private val snack: SnackbarHostState) {
     fun toast(m: String) { a.lifecycleScope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m, withDismissAction = true) } }
     fun run(f: suspend () -> Unit) {
@@ -95,7 +95,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
 
 @Composable fun Root(a: MainActivity) {
     val p by app.settings.prefs.collectAsStateWithLifecycle()
-    // Смена языка: все stringResource() читают LocalConfiguration и перерисуются.
+    // Language change: every stringResource() reads LocalConfiguration and is redrawn.
     val system = LocalConfiguration.current; val conf = remember(system, p.language) { if (Languages.own.isEmpty()) system else android.content.res.Configuration(system).apply { setLocale(java.util.Locale.forLanguageTag(p.language)) } }
     val dark = when (p.darkTheme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     val ctx = LocalContext.current
@@ -130,7 +130,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
-    // Ссылка ssh:// может прийти с любой веб-страницы, поэтому подключаемся только после подтверждения.
+    // Any web page can send an ssh:// link, so connect only after confirmation.
     val quick by a.quick.collectAsStateWithLifecycle()
     quick?.let { q -> Ask(stringResource(R.string.connect_to), "${q.connection.type} ${q.user?.let { "$it@" }.orEmpty()}${q.connection.host}:${q.connection.port}", stringResource(R.string.connect),
         { a.quick.value = null }) { a.quick.value = null; act.open(q.connection, q.user) } }
@@ -177,7 +177,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
     var pin by remember { mutableStateOf("") }; var error by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun unlock() { app.lock.locked.value = false }
-    // Если защиту экрана сняли в системе, а PIN не задан, пускаем: иначе данные были бы потеряны навсегда.
+    // If the screen lock was removed in the system and no PIN is set, let the user in: otherwise the data would be lost forever.
     LaunchedEffect(Unit) { if (system) app.lock.authenticate(a, ::unlock) else if (!p.hasPin) unlock() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(32.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Text("Tap2Shell", style = MaterialTheme.typography.headlineMedium)

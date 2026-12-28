@@ -62,7 +62,7 @@ import kotlin.math.abs
 object TerminalThemes {
     private const val ANSI = "#21222c #ff5555 #50fa7b #f1fa8c #6272a4 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff"
     private const val SOLAR = "#073642 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #eee8d5 #586e75 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3"
-    /** имя -> фон, текст, 16 цветов (null — стандартные) */
+    /** name -> background, foreground, 16 colors (null means the defaults) */
     val all = linkedMapOf("dark" to Triple("#000000", "#e6e6e6", null), "light" to Triple("#ffffff", "#1a1a1a", "#000000 #b3261e #1b7f3b #8a6500 #1f5fbf #8e2a9c #0b7a83 #6b6b6b #555555 #d33a30 #23994a #a67a00 #2f74dd #a93bb8 #12929c #3a3a3a"),
         "dracula" to Triple("#282a36", "#f8f8f2", ANSI), "solarized-dark" to Triple("#002b36", "#93a1a1", SOLAR), "solarized-light" to Triple("#fdf6e3", "#586e75", SOLAR))
     fun background(name: String) = android.graphics.Color.parseColor((all[name] ?: all.getValue("dark")).first)
@@ -75,16 +75,16 @@ object TerminalThemes {
     }
 }
 
-/** Клавиши-модификаторы дополнительного ряда: действуют на одно следующее нажатие. */
+/** Modifier keys of the extra rows: they apply to the next key press only. */
 private class Mods { var ctrl by mutableStateOf(false); var alt by mutableStateOf(false); fun clear() { ctrl = false; alt = false } }
 
 private class ViewClient(val session: LiveSession, val mods: Mods, val host: TerminalHost, val font: (Int) -> Unit, val tapped: () -> Unit) : TerminalViewClient {
     private val view = host.terminal
     override fun onScale(scale: Float): Float { if (abs(scale - 1f) > 0.1f) { font(if (scale > 1) 1 else -1); return 1f }; return scale }
-    /** Клавиатуру открывает только значок: касание возвращает ввод в терминал и показывает кнопки скрытой панели. */
+    /** Only the icon opens the keyboard: a tap returns input to the terminal and shows the buttons of the hidden bar. */
     override fun onSingleTapUp(e: MotionEvent?) { view.requestFocus(); tapped() }
     override fun shouldBackButtonBeMappedToEscape() = false
-    override fun shouldEnforceCharBasedInput() = true // без подсказок и словаря: в терминале вводят пароли
+    override fun shouldEnforceCharBasedInput() = true // no suggestions or dictionary: passwords are typed in a terminal
     override fun shouldUseCtrlSpaceWorkaround() = false
     override fun isTerminalViewSelected() = true
     override fun copyModeChanged(copyMode: Boolean) {}
@@ -150,7 +150,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                     if (snippets.isEmpty()) DropdownMenuItem({ Text(stringResource(R.string.no_snippets)) }, { pickSnippet = false })
                     snippets.forEach { x -> DropdownMenuItem({ Text(x.name) }, { pickSnippet = false; s.send(x.content) }) } }
             }
-            if (ownKeyboard) IconButton({ toggleKeyboard(s) }) { Icon(Icons.Default.Keyboard, stringResource(R.string.keyboard)) } // иначе её нечем открыть
+            if (ownKeyboard) IconButton({ toggleKeyboard(s) }) { Icon(Icons.Default.Keyboard, stringResource(R.string.keyboard)) } // otherwise there is no way to open it
             IconButton(::disconnect) { Icon(Icons.Default.Close, stringResource(R.string.disconnect)) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -161,7 +161,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                     v.setBackgroundColor(bg); v.isFocusable = true; v.isFocusableInTouchMode = true; v.keepScreenOn = false
                     v.setTerminalViewClient(ViewClient(s, mods, h, ::font) { taps++ })
                     v.setTextSize((p.fontSize * dens).toInt()); v.attachSession(s.terminal); s.host = h
-                    // До появления в окне requestFocus() не действует, и аппаратная клавиатура молчала бы до первого касания.
+                    // requestFocus() has no effect before the view is in the window, and a hardware keyboard would stay silent until the first tap.
                     v.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener { override fun onViewAttachedToWindow(x: android.view.View) { x.post { x.requestFocus() } }; override fun onViewDetachedFromWindow(x: android.view.View) {} })
                 }
             }, Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "terminal" },
@@ -175,7 +175,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     }
 }
 
-/** Вместе с фокусом терминалу переходит и открытая клавиатура, поэтому прятать её нужно уже от его имени. */
+/** An open keyboard moves to the terminal together with the focus, so it must be hidden on the terminal's behalf. */
 private fun hideKeyboard(v: android.view.View) { v.context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(v.windowToken, 0) }
 private fun toggleKeyboard(s: LiveSession) {
     val v = s.view ?: return; val imm = v.context.getSystemService<InputMethodManager>() ?: return
@@ -184,8 +184,8 @@ private fun toggleKeyboard(s: LiveSession) {
 }
 
 /**
- * Замена скрытой верхней панели: полупрозрачные кнопки поверх терминала. Появляются по касанию и при открытии,
- * гаснут сами; если связи нет, остаются, чтобы было видно состояние и можно было переподключиться.
+ * Replaces the hidden top bar: translucent buttons over the terminal. They appear on a tap and on opening and fade
+ * by themselves; without a connection they stay, to show the state and offer to reconnect.
  */
 @Composable private fun Floating(s: LiveSession, state: State, taps: Int, keyboard: Boolean, all: List<LiveSession>, snippets: List<com.symo.tap2shell.data.Snippet>, modifier: Modifier,
     search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit) {
@@ -215,7 +215,7 @@ private fun toggleKeyboard(s: LiveSession) {
     }
 }
 
-/** Строка поиска вместо верхней панели. Стрелка вверх — к более старым совпадениям. */
+/** Search row in place of the top bar. The up arrow goes to older matches. */
 @Composable private fun SearchBar(s: LiveSession, query: String, change: (String) -> Unit, close: () -> Unit) {
     val focus = remember { FocusRequester() }; var found by remember { mutableStateOf(0 to 0) }; val ime = LocalSoftwareKeyboardController.current
     DisposableEffect(s) { val h = s.host; h?.setOnFound { found = h.foundIndex + 1 to h.foundCount }; onDispose { h?.setOnFound(null); h?.find(""); h?.terminal?.let { t -> t.requestFocus(); hideKeyboard(t); t.post { hideKeyboard(t) } } } }
@@ -241,8 +241,8 @@ private val codes = mapOf("ESC" to KeyEvent.KEYCODE_ESCAPE, "TAB" to KeyEvent.KE
     (1..12).associate { "F$it" to KeyEvent.KEYCODE_F1 + it - 1 }
 
 /**
- * Две страницы по два ряда, состав — [KeyLayout] (стандартный повторяет JuiceSSH). Страницы переключает Fn или листание.
- * Одиночные символы уже остальных клавиш: так три символа занимают место двух, и столбцы рядов совпадают.
+ * Two pages of two rows; the contents come from [KeyLayout] (the default follows JuiceSSH). Fn or a swipe switches pages.
+ * Single characters are narrower than other keys: three of them take the place of two, which keeps the columns aligned.
  */
 @Composable private fun ExtraKeys(s: LiveSession, mods: Mods, rows: List<List<String>>) {
     fun code(k: Int) { s.host?.scrollToBottom(); val m = (if (mods.ctrl) KeyHandler.KEYMOD_CTRL else 0) or (if (mods.alt) KeyHandler.KEYMOD_ALT else 0); s.view?.handleKeyCode(k, m); mods.clear() }
@@ -265,7 +265,7 @@ private val codes = mapOf("ESC" to KeyEvent.KEYCODE_ESCAPE, "TAB" to KeyEvent.KE
     }
 }
 
-/** Клавиша панели. Не забирает фокус у терминала; с [repeat] повторяется, пока её держат. */
+/** A panel key. Does not take the focus from the terminal; with [repeat] it repeats while held. */
 @Composable private fun RowScope.PadKey(name: String, weight: Float = 1f, on: Boolean = false, icon: ImageVector? = null, repeat: Boolean = false, press: () -> Unit) {
     val act by rememberUpdatedState(press); var down by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope()
     val bg = if (on) MaterialTheme.colorScheme.primaryContainer else if (down) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent

@@ -21,20 +21,20 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.GeneralSecurityException
 
-/** Системный выбор файла. Живёт в окне, а не на экране: пока файл выбирают, блокировка приложения может убрать экран. */
+/** System file picker. Belongs to the window, not a screen: the app lock may remove the screen while a file is being picked. */
 class Files(private val a: MainActivity) {
     private var waiting: CompletableDeferred<Uri?>? = null
     private val create = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { waiting?.complete(it) }
     private val open = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { waiting?.complete(it) }
     private suspend fun ask(launch: () -> Unit): Uri? { waiting?.complete(null); return CompletableDeferred<Uri?>().also { waiting = it; launch() }.await() }
-    /** Прочитанный файл, ждущий пароля. */
+    /** A file that has been read and awaits its password. */
     val opened = MutableStateFlow<ByteArray?>(null)
 
     private fun run(f: suspend () -> Unit) { a.lifecycleScope.launch { try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: GeneralSecurityException) { say(a.getString(R.string.vault_error)) } catch (e: Exception) { say(e.message ?: e.toString()) } } }
-    /** Toast, а не строка внизу экрана: её скрыла бы блокировка. */
+    /** A toast rather than a line at the bottom of the screen, which the lock would hide. */
     private fun say(t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
 
-    /** Ключ из пароля считается секунды, поэтому шифруем, пока пользователь выбирает место. */
+    /** Deriving the key takes seconds, so encrypt while the user picks a location. */
     fun export(password: String) = run { coroutineScope {
         val work = async(Dispatchers.Default) { Backup.seal(Backup.collect(app.dao, app.settings.prefs.value), password) }
         val u = ask { create.launch("tap2shell-${java.time.LocalDate.now()}.t2s") }; if (u == null) { work.cancel(); return@coroutineScope }
@@ -61,7 +61,7 @@ class Files(private val a: MainActivity) {
             confirmButton = { TextButton({ ask = false; a.files.export(p1) }, enabled = p1.length >= Backup.MIN_PASSWORD && p1 == p2) { Text(stringResource(R.string.save)) } }) }
 }
 
-/** Пароль, затем что внутри и что делать с имеющимися данными. */
+/** The password, then what is inside and what to do with the existing data. */
 @Composable fun ImportDialog(a: MainActivity) {
     val file by a.files.opened.collectAsStateWithLifecycle(); val b = file ?: return; val scope = rememberCoroutineScope()
     var pass by remember(b) { mutableStateOf("") }; var error by remember(b) { mutableStateOf<String?>(null) }; var busy by remember(b) { mutableStateOf(false) }
@@ -79,7 +79,7 @@ class Files(private val a: MainActivity) {
         else {
             if (replace) app.sessions.closeAll()
             withContext(Dispatchers.Default) { Backup.restore(app.dao, c, replace) }
-            // Свои настройки терминала меняем, только если пользователь решил заменить всё.
+            // Change terminal settings only if the user chose to replace everything.
             if (replace) app.settings.update(c::apply)
             ConnectionsWidget.refresh(app); close(); Toast.makeText(a, a.getString(R.string.backup_done), Toast.LENGTH_LONG).show()
         }

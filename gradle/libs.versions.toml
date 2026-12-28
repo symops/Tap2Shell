@@ -1,4 +1,4 @@
-# Все версии Java/Kotlin-библиотек — только здесь. Нативные — в native/versions.env.
+# All versions of Java/Kotlin libraries are here and nowhere else. Native ones are in native/versions.env.
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"

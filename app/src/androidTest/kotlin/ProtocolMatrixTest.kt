@@ -9,17 +9,17 @@ import org.junit.Assert.*
 import java.io.*
 import java.net.*
 
-/** Каждый протокол против каждой версии сервера. Ошибки собираются, чтобы один сервер не скрывал остальные. */
+/** Every protocol against every server version. Errors are collected so that one server does not hide the others. */
 class ProtocolMatrixTest {
     @Before fun permissions() = grant()
-    private val old = setOf("lenny", "wheezy") // до OpenSSH 6.7 нет SHA-2 в подписи ssh-rsa и современных kex
+    private val old = setOf("lenny", "wheezy") // before OpenSSH 6.7: no SHA-2 in ssh-rsa signatures and no modern kex
 
     private fun each(what: String, skip: Set<String> = emptySet(), f: (Server) -> Unit) {
-        servers.filter { it.name in skip }.forEach { Log.i("T2S", "$what ${it.name}: ПРОПУСК, сервер этого не умеет") }
+        servers.filter { it.name in skip }.forEach { Log.i("T2S", "$what ${it.name}: SKIPPED, not supported by the server") }
         val bad = servers.filter { it.name !in skip }.mapNotNull { s ->
             val t = System.currentTimeMillis()
             val e = runCatching { f(s) }.exceptionOrNull()
-            Log.i("T2S", "$what ${s.name}: ${if (e == null) "OK" else "FAIL $e"} ${System.currentTimeMillis() - t} мс")
+            Log.i("T2S", "$what ${s.name}: ${if (e == null) "OK" else "FAIL $e"} ${System.currentTimeMillis() - t} ms")
             e?.let { "${s.name}: ${it.message ?: it}" }
         }
         if (bad.isNotEmpty()) fail("$what\n" + bad.joinToString("\n"))
@@ -32,7 +32,7 @@ class ProtocolMatrixTest {
         t.resize(PtySize(120, 40)); Thread.sleep(200); p.type("stty size\n"); p.expect("40 120")
         p.type("exit 3\n"); assertEquals(3 to null, p.closed.get(10, java.util.concurrent.TimeUnit.SECONDS))
     }
-    @Test fun openSshPassword() = each("OpenSSH/пароль") { shellCheck(ep(it)) }
+    @Test fun openSshPassword() = each("OpenSSH/password") { shellCheck(ep(it)) }
     @Test fun openSshRsaKey() = each("OpenSSH/RSA") { shellCheck(ep(it, c = Credentials(USER, privateKey = key("rsa")))) }
     @Test fun openSshEd25519() = each("OpenSSH/ED25519", old) { shellCheck(ep(it, c = Credentials(USER, privateKey = key("ed")))) }
     @Test fun dropbearPassword() = each("Dropbear") { shellCheck(ep(it, 1, legacy = it.name in old + "jessie")) }
@@ -56,7 +56,7 @@ class ProtocolMatrixTest {
             assertArrayEquals(data, o.toByteArray()); assertEquals(1_500_000L, f.list(d).single().size); f.delete(f.list(f.home()).first { it.path == d })
         } }
     }
-    @Test fun forwardsAndJump() = each("Пробросы") { s ->
+    @Test fun forwardsAndJump() = each("Forwards") { s ->
         SshLink(ep(s), Answers().env).use { l ->
             l.connect()
             fun free() = ServerSocket(0).use { it.localPort }
@@ -64,7 +64,7 @@ class ProtocolMatrixTest {
             val a = free(); l.forward(ForwardSpec(ForwardMode.LOCAL, a, "127.0.0.1", 22)); banner(Socket("127.0.0.1", a))
             val c = free(); l.forward(ForwardSpec(ForwardMode.SOCKS, c)); banner(Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", c))).apply { connect(InetSocketAddress.createUnresolved("localhost", 22), 10_000) })
         }
-        // Через узел к нему же: вложенное шифрование
+        // Through a host to itself: nested encryption
         SshLink(Endpoint("127.0.0.1", 22, Credentials(USER, PASS), ep(s), s.name in old), Answers().env).use { it.connect(); assertEquals("ok", it.exec("echo ok", 5000).trim()) }
     }
     @Test fun telnet() = each("Telnet") { s ->
@@ -72,7 +72,7 @@ class ProtocolMatrixTest {
         try { p.expect("login:", 40_000); p.type("$USER\r"); p.expect("assword"); Thread.sleep(300); p.type("$PASS\r"); p.expect("$", 20_000)
             p.type("stty size; echo \$TERM-\$((6*7))\r"); p.expect("31 97"); p.expect("xterm-256color-42") } finally { t.close() }
     }
-    @Test fun mosh() = each("Mosh", setOf("lenny")) { s -> // Mosh появился в 2012 году
+    @Test fun mosh() = each("Mosh", setOf("lenny")) { s -> // Mosh appeared in 2012
         val spec = SessionSpec(Protocol.MOSH, ep(s), "mosh-server new -s -c 256 -p ${s.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8")
         val t = app.providers.getValue(Protocol.MOSH).create(spec, Answers().env); val p = Probe(t).start(88, 30)
         try { p.type("stty size; echo m-\$((6*7))\n"); p.expect("30 88"); p.expect("m-42"); t.resize(PtySize(70, 20)); Thread.sleep(500); p.type("clear; stty size\n"); p.expect("20 70")

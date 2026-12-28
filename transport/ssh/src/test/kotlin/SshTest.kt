@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.util.concurrent.*
 import kotlin.concurrent.thread
 
-/** Проверяет модуль против настоящего sshd, запущенного на свободном порту 127.0.0.1. */
+/** Tests the module against a real sshd running on a free port of 127.0.0.1. */
 class SshTest {
     companion object {
         private val dir = Files.createTempDirectory("t2s").toFile()

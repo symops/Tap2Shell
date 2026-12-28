@@ -9,9 +9,9 @@ import java.io.OutputStream
 
 data class RemoteFile(val name: String, val path: String, val isDir: Boolean, val isLink: Boolean, val size: Long, val mtime: Long, val mode: String)
 
-/** Не потокобезопасен по протоколу, поэтому все вызовы сериализованы. */
+/** The protocol is not thread-safe, so all calls are serialized. */
 class SftpClient internal constructor(private val ch: ChannelSftp) : Closeable {
-    // В путях JSch раскрывает шаблоны * и ?, поэтому имена экранируются.
+    // JSch expands the * and ? patterns in paths, so names are escaped.
     private fun q(p: String) = p.replace(Regex("""[\\*?]""")) { "\\" + it.value }
     fun join(dir: String, name: String) = if (dir.endsWith("/")) dir + name else "$dir/$name"
 
@@ -31,7 +31,7 @@ class SftpClient internal constructor(private val ch: ChannelSftp) : Closeable {
     @Synchronized fun rename(from: String, to: String) = ch.rename(q(from), q(to))
     @Synchronized fun chmod(path: String, mode: Int) = ch.chmod(mode, q(path))
     @Synchronized fun exists(path: String) = runCatching { ch.lstat(q(path)) }.isSuccess
-    /** Каталог удаляется рекурсивно; по символическим ссылкам не переходим. */
+    /** Directories are deleted recursively; symbolic links are not followed. */
     @Synchronized fun delete(f: RemoteFile) {
         if (f.isDir && !f.isLink) { list(f.path).forEach { delete(it) }; ch.rmdir(q(f.path)) } else ch.rm(q(f.path))
     }

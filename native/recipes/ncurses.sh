@@ -1,4 +1,4 @@
-# Описания терминалов вшиваются в библиотеку: каталога terminfo на Android нет.
+# Terminal descriptions are compiled into the library: Android has no terminfo directory.
 build() {
   ./configure --host=$TRIPLE --build=x86_64-pc-linux-gnu --prefix="$PREFIX" --without-shared --with-normal --without-debug \
     --without-ada --without-cxx --without-cxx-binding --without-manpages --without-progs --without-tests --enable-widec \

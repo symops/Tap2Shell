@@ -15,10 +15,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.symo.tap2shell.data.Prefs
 
-/** Необязательная защита экрана от снимков и от служб специальных возможностей. */
+/** Optional protection of the screen from screenshots and accessibility services. */
 object ScreenGuard {
     fun apply(a: Activity, p: Prefs) {
-        // Служба спец. возможностей сама умеет делать снимки, поэтому её запрет включает и FLAG_SECURE.
+        // An accessibility service can take screenshots itself, so blocking it also sets FLAG_SECURE.
         val secure = p.blockScreenshots || p.hideFromAccessibility
         a.window.setFlags(if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!secure && !p.lock)
@@ -26,8 +26,8 @@ object ScreenGuard {
     }
 
     /**
-     * Одного NO_HIDE_DESCENDANTS мало: его обходит служба с флагом «включать неважные элементы».
-     * Поэтому корень окна подменяет дерево пустым узлом и не выпускает события потомков.
+     * NO_HIDE_DESCENDANTS alone is not enough: a service that asks for unimportant views bypasses it.
+     * So the window root replaces the tree with an empty node and holds back events of its descendants.
      */
     @SuppressLint("NewApi")
     fun hide(root: View, on: Boolean) {
@@ -46,7 +46,7 @@ object ScreenGuard {
         override fun sendAccessibilityEventUnchecked(host: View, event: AccessibilityEvent) {}
     }
 
-    /** Диалоги и меню — отдельные окна: вызывать внутри содержимого каждого. FLAG_SECURE они наследуют сами. */
+    /** Dialogs and menus are separate windows: call this inside the content of each. They inherit FLAG_SECURE. */
     @Composable fun ForThisWindow() {
         val v = LocalView.current; val p by app.settings.prefs.collectAsStateWithLifecycle()
         DisposableEffect(v, p.hideFromAccessibility) { hide(v.rootView, p.hideFromAccessibility); onDispose { } }

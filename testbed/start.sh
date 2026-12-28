@@ -1,5 +1,5 @@
 #!/bin/sh
-# 22 — OpenSSH, 2222 — Dropbear, 23 — telnetd, 2201 — OpenSSH только с SSH-1 (если он это ещё умеет)
+# 22: OpenSSH, 2222: Dropbear, 23: telnetd, 2201: OpenSSH with SSH-1 only (if it still supports it)
 [ -f /etc/ssh/ssh_host_rsa_key ] || ssh-keygen -A 2>/dev/null
 SFTP=$(ls /usr/lib/openssh/sftp-server /usr/lib/sftp-server 2>/dev/null | head -1)
 printf 'Port 22\nPasswordAuthentication yes\nPubkeyAuthentication yes\nUsePAM yes\nUsePrivilegeSeparation no\nAcceptEnv LANG LC_*\nSubsystem sftp %s\nMaxStartups 100\n' "$SFTP" > /tmp/cfg

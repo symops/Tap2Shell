@@ -1,6 +1,6 @@
 import com.android.build.api.dsl.CommonExtension
 
-buildscript { dependencies { classpath(libs.kotlin.gradle) } } // версия Kotlin задаётся нами, а не AGP
+buildscript { dependencies { classpath(libs.kotlin.gradle) } } // we choose the Kotlin version, not AGP
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false

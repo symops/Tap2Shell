@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Следит за основной сетью телефона: её появлением, потерей, сменой и сменой адреса. */
+/** Watches the default network: when it appears, is lost, or changes its address. */
 class NetworkMonitor(c: Context) : LinkMonitor {
     private data class Now(val online: Boolean, val changes: Int)
     private val cm = c.getSystemService(ConnectivityManager::class.java)
@@ -19,7 +19,7 @@ class NetworkMonitor(c: Context) : LinkMonitor {
     override val changes get() = now.value.changes
     override fun listen(f: () -> Unit): () -> Unit { listeners += f; return { listeners -= f } }
 
-    /** Ждёт [ms], но без сети — до её появления, а смена сети прерывает ожидание. */
+    /** Waits [ms], or until a network appears if there is none; a network change ends the wait. */
     suspend fun pause(ms: Long) {
         val seen = changes
         if (online) withTimeoutOrNull(ms) { now.first { it.changes != seen } }
