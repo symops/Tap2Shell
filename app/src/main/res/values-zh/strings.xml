@@ -214,5 +214,16 @@
     <string name="sftp_missing">服务器上没有 SFTP 程序。它通常名为 sftp-server，随 OpenSSH 提供</string>
     <string name="sftp_not_started">服务器上的 SFTP 程序未能启动</string>
     <string name="sftp_noise">服务器发送了多余的文本而不是数据，可能来自 .bashrc 或类似文件</string>
+    <string name="adb_shell">通过 Shizuku 使用 ADB 权限</string>
+    <string name="adb_shell_hint">命令的运行方式与“adb shell”相同。必须安装并启动 Shizuku 应用</string>
+    <string name="shizuku_off">Shizuku 未运行。请打开 Shizuku 应用并启动，然后重试。手机重启后需要重新启动</string>
+    <string name="shizuku_denied">Shizuku 未允许访问。请打开 Shizuku 应用，在应用列表中允许 Tap2Shell</string>
+    <string name="shizuku_stopped">Shizuku 已停止</string>
+    <string name="attach">附加文件</string>
+    <string name="not_connected">未连接</string>
+    <string name="keys_hint">拖动按键进行排列。点按按键可打开菜单</string>
+    <string name="all_keys">所有按键：按住并向上拖动，或点按以添加</string>
+    <string name="drop_remove">拖到此处移除</string>
+    <string name="shizuku_silent">Shizuku 正在运行，但没有响应。请打开 Shizuku 应用后重试</string>
     <plurals name="active"><item quantity="other">%d 个活动连接</item></plurals>
 </resources>

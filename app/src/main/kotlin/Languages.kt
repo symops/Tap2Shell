@@ -7,6 +7,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import com.symo.tap2shell.transport.Dialer
+import com.symo.tap2shell.transport.shizuku.ShizukuShell
 import com.symo.tap2shell.transport.ssh.SshLink
 import com.symo.tap2shell.transport.DnsClient
 import java.util.Locale
@@ -67,5 +68,9 @@ fun localized(message: String): String = when {
     message.startsWith(SshLink.SFTP_MISSING) -> app.getString(R.string.sftp_missing)
     message.startsWith(SshLink.SFTP_NOT_STARTED) -> app.getString(R.string.sftp_not_started) + message.removePrefix(SshLink.SFTP_NOT_STARTED)
     message.startsWith(SshLink.SFTP_NOISE) -> app.getString(R.string.sftp_noise) + message.removePrefix(SshLink.SFTP_NOISE)
+    message == ShizukuShell.NO_ANSWER -> app.getString(R.string.shizuku_silent)
+    message == ShizukuShell.NOT_RUNNING || message == ShizukuShell.TOO_OLD -> app.getString(R.string.shizuku_off)
+    message == ShizukuShell.DENIED -> app.getString(R.string.shizuku_denied)
+    message == ShizukuShell.STOPPED -> app.getString(R.string.shizuku_stopped)
     else -> message
 }

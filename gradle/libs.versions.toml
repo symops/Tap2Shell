@@ -9,6 +9,7 @@ compileSdkMinor = "2"
 targetSdk = "37"
 ndk = "29.0.14206865"
 jsch = "2.28.10"
+shizuku = "13.1.5"
 bouncycastle = "1.87"
 composeBom = "2026.12.00"
 activityCompose = "1.13.1"
@@ -30,6 +31,8 @@ uiautomator = "2.4.1"
 kotlin-gradle = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
+shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-material3 = { module = "androidx.compose.material3:material3" }

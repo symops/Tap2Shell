@@ -40,6 +40,9 @@ class ScpClient internal constructor(private val link: SshLink, private val log:
     @Synchronized override fun exists(path: String): Boolean = q(path).let { run("test -e $it -o -L $it") }.let { when (it.code) { 0 -> true; 1 -> false; else -> throw IOException(it.err.ifEmpty { "exit code ${it.code}" }) } }
     @Synchronized override fun mkdir(path: String) { must("mkdir ${q(path)}") }
     @Synchronized override fun rename(from: String, to: String) { must("mv ${q(from)} ${q(to)}") }
+    /** A directory in the home directory that only the user can read. */
+    @Synchronized internal fun ownDir(name: String): String = path(must("cd; umask 077; mkdir -p ${q(name)}; cd ${q(name)} && pwd"))
+    @Synchronized internal fun remove(path: String) { must("rm -f ${q(path)}") }
     /** rm does not follow symbolic links. */
     @Synchronized override fun delete(f: RemoteFile) { must(if (f.isDir && !f.isLink) "rm -rf ${q(f.path)}" else "rm -f ${q(f.path)}", 3600) }
 

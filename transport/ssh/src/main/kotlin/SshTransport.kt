@@ -50,5 +50,6 @@ class SshTransport(private val spec: SessionSpec, env: TransportEnv) : TerminalT
     }
     override fun resize(size: PtySize) { synchronized(lock) { this.size = size; channel }?.setPtySize(size.cols, size.rows, size.widthPx, size.heightPx) }
     override fun networkChanged() { Thread { if (link.orphaned) link.close() }.start() }
+    override val attachments get() = Attachments(link::attach).takeIf { link.isConnected }
     override fun close() { closed = true; link.close() }
 }

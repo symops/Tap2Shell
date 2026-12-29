@@ -31,9 +31,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Page(act: Actions, title: String, actions: @Composable RowScope.() -> Unit = {}, scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) = Scaffold(topBar = {
+@Composable fun Page(act: Actions, title: String, actions: @Composable RowScope.() -> Unit = {}, scroll: ScrollState? = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) = Scaffold(topBar = {
     TopAppBar({ Text(title, maxLines = 1) }, navigationIcon = { IconButton({ act.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } }, actions = actions)
-}) { p -> Column(Modifier.padding(p).consumeWindowInsets(p).imePadding().fillMaxSize().verticalScroll(scroll).padding(16.dp), Arrangement.spacedBy(12.dp), content = content) }
+}) { p -> Column(Modifier.padding(p).consumeWindowInsets(p).imePadding().fillMaxSize().then(if (scroll == null) Modifier else Modifier.verticalScroll(scroll)).padding(16.dp), Arrangement.spacedBy(12.dp), content = content) }
 
 @Composable private fun Editor(act: Actions, isNew: Boolean, title: Int, valid: Boolean, onDelete: suspend () -> Unit, onSave: suspend () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var ask by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
@@ -75,13 +75,14 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
     Editor(act, id == 0L, R.string.connection, !net || (v.host.isNotBlank() && ' ' !in v.host.trim() && validPort(port)), {
         val users = app.dao.routedThrough(id); if (users.isNotEmpty()) error(ctx.getString(R.string.used_as_jump, users.joinToString { it.title }))
         app.dao.delete(v); ConnectionsWidget.refresh(ctx)
-    }, { app.dao.save(v.copy(name = v.name.ifBlank { if (net) "" else app.getString(R.string.local_shell) }, host = v.host.trim(), port = if (net) port.toInt() else 0, viaId = v.viaId.takeIf { ssh })); ConnectionsWidget.refresh(ctx) }) {
+    }, { app.dao.save(v.copy(name = v.name.ifBlank { if (net) "" else app.getString(R.string.local_shell) + if (v.adb) " (ADB)" else "" }, host = if (net || v.adb) v.host.trim() else "", port = if (net) port.toInt() else 0, viaId = v.viaId.takeIf { ssh })); ConnectionsWidget.refresh(ctx) }) {
         Field(v.name, { c = v.copy(name = it) }, stringResource(R.string.name))
         Pick(stringResource(R.string.type), Protocol.entries.map { it to if (it == Protocol.LOCAL) stringResource(R.string.local_shell) else it.name }, v.type) { t ->
-            if (port == v.type.defaultPort.toString() || !validPort(port)) port = t.defaultPort.toString(); c = v.copy(type = t) }
+            if (port == v.type.defaultPort.toString() || !validPort(port)) port = t.defaultPort.toString(); c = v.copy(type = t, host = if (net) v.host else "") }
         if (net) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Field(v.host, { c = v.copy(host = it) }, stringResource(R.string.address), Modifier.weight(1f)); Field(port, { port = it.filter(Char::isDigit).take(5) }, stringResource(R.string.port), Modifier.width(100.dp), number = true, error = !validPort(port))
         }
+        if (!net) Toggle(stringResource(R.string.adb_shell), v.adb, stringResource(R.string.adb_shell_hint)) { c = v.copy(host = if (it) Connection.ADB else "") }
         if (net && (v.viaId == null || !ssh)) Pick(stringResource(R.string.ip_version), listOf(IpFamily.AUTO to stringResource(R.string.ip_auto), IpFamily.V4 to stringResource(R.string.ip_v4), IpFamily.V6 to stringResource(R.string.ip_v6)), v.family) { c = v.copy(family = it) }
         if (v.type == Protocol.TELNET) Text(stringResource(R.string.telnet_warning), color = MaterialTheme.colorScheme.error)
         if (ssh) Pick(stringResource(R.string.identity), listOf<Pair<Long?, String>>(null to stringResource(R.string.ask_every_time)) + ids.map { it.id to it.name }, v.identityId, stringResource(R.string.new_item) to { act.nav.navigate("identity/0") }) { c = v.copy(identityId = it) }

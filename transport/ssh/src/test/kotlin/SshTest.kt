@@ -168,6 +168,52 @@ class SshTest {
             println("error: " + assertThrows(Exception::class.java) { bad() }.message)
         assertEquals("still usable after errors", d, f.resolve(d)); f.delete(f.list(dir.path).first { it.path == d }); assertFalse(f.exists(d))
     }
+    @Test fun attachments() {
+        val home = File(dir, "ahome").apply { mkdir() }; val rc = File(home, ".bashrc")
+        other("SetEnv HOME=$home BASH_ENV=$rc") { l, _ -> rc.writeText("cd '$home'\n")
+            val base = l.exec("cd; pwd", 5000).trim(); val own = File(base, ".tap2shell"); val existed = own.exists(); val data = ByteArray(200_000) { it.toByte() }; val made = ArrayList<String>()
+            try {
+                for (size in listOf(data.size.toLong(), -1L)) made += l.attach("Снимок (1).png", data.inputStream(), size) { true }!!
+                assertEquals(2, made.toSet().size); for (p in made) { assertTrue(p, p.startsWith("$own/Снимок__1_") && p.endsWith(".png")); assertArrayEquals(data, File(p).readBytes()) }
+                if (!existed) assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(own.toPath())))
+                val before = own.list()!!.toSet(); assertNull(l.attach("big", ByteArray(5_000_000).inputStream(), 5_000_000) { it < 1_000_000 }); assertEquals("pieces of a cancelled file", before, own.list()!!.toSet())
+            } finally { made.forEach { File(it).delete() }; if (!existed) own.delete() }
+        }
+    }
+    /** Cancelling, a drop in the middle and a big file, over both protocols. */
+    @Test fun transfersSurviveTrouble() {
+        for (scp in listOf(true, false)) {
+            fun open(l: SshLink) = if (scp) l.scp() else l.sftp()
+            val name = if (scp) "SCP" else "SFTP"; val d = File(dir, "trouble$scp").apply { mkdir() }; val chunk = ByteArray(1 shl 20) { (it * 13).toByte() }; val big = 60L shl 20
+            fun source() = object : InputStream() { var left = big; var at = 0
+                override fun read() = throw UnsupportedOperationException()
+                override fun read(b: ByteArray, o: Int, n: Int): Int { if (left == 0L) return -1; val k = minOf(n.toLong(), left, (chunk.size - at).toLong()).toInt(); System.arraycopy(chunk, at, b, o, k); at = (at + k) % chunk.size; left -= k; return k } }
+            linked { l -> val f = open(l)
+                val t = System.nanoTime(); f.upload(source(), "$d/big", big) { true }; assertEquals(name, big, File(d, "big").length())
+                var n = 0L; var good = true; val sink = object : OutputStream() { override fun write(b: Int) = throw UnsupportedOperationException(); override fun write(b: ByteArray, o: Int, c: Int) { for (i in 0 until c step 997) if (b[o + i] != chunk[((n + i) % chunk.size).toInt()]) good = false; n += c } }
+                f.download("$d/big", sink) { true }; assertEquals(name, big, n); assertTrue("$name: damaged", good); println("$name: 120 MB in ${(System.nanoTime() - t) / 1_000_000} ms")
+                // Cancelled both ways: at once, and the link stays usable
+                for (up in listOf(true, false)) { val s = System.nanoTime(); var seen = 0L; val p = { b: Long -> seen = b; b < 3_000_000 }
+                    if (up) f.upload(source(), "$d/part", big, p) else f.download("$d/big", OutputStream.nullOutputStream(), p)
+                    assertTrue("$name: $seen", seen in 3_000_000..6_000_000); assertTrue("$name: cancelling took too long", System.nanoTime() - s < 10_000_000_000); assertEquals(listOf("big", "part").take(if (File(d, "part").exists()) 2 else 1), f.list(d.path).map { it.name }) }
+            }
+            // The connection breaks during a transfer: an error, not a hang and not a silently short file
+            for (up in listOf(true, false)) { val l = SshLink(ep(), Store().let { TransportEnv(it, it) }); l.connect(); val f = open(l); val s = System.nanoTime()
+                val cut = { b: Long -> if (b > 3_000_000) l.close(); true }
+                val e = assertThrows("$name, upload $up", Exception::class.java) { if (up) f.upload(source(), "$d/part", big, cut) else f.download("$d/big", OutputStream.nullOutputStream(), cut) }
+                println("$name, dropped, upload $up: $e"); assertTrue(System.nanoTime() - s < 25_000_000_000) }
+        }
+    }
+    /** Text printed by the shell startup files must not be taken for a path, a listing or a file. */
+    @Test fun scpWithTalkativeShell() {
+        val home = File(dir, "home").apply { mkdir() }; val rc = File(home, ".bashrc"); val d = File(dir, "talk").apply { mkdir() }; File(d, "a b").writeText("data")
+        other("SetEnv HOME=$home BASH_ENV=$rc") { l, _ -> rc.writeText("echo Welcome; echo 'drwxr-xr-x is not a file'\n")
+            assertTrue("the shell is not talkative", "Welcome" in l.exec("true", 5000)); val f = l.scp()
+            assertTrue(f.home().startsWith("/")); assertEquals(d.path, f.resolve(d.path)); assertEquals(listOf("a b"), f.list(d.path).map { it.name }); assertTrue(f.exists("$d/a b")); assertFalse(f.exists("$d/none"))
+            for (e in listOf(assertThrows(IOException::class.java) { f.download("$d/a b", ByteArrayOutputStream()) { true } }, assertThrows(IOException::class.java) { f.upload("x".byteInputStream(), "$d/new", 1) { true } })) { println("noise: $e"); assertTrue(e.message, e.message!!.startsWith(SshLink.SFTP_NOISE) && "elcome" in e.message!!) }
+            assertEquals("data", File(d, "a b").readText())
+        }
+    }
     @Test fun otherListings() {
         fun p(s: String, g: Boolean = false) = ListParser.parse(String(s.toByteArray(), Charsets.ISO_8859_1), g)
         val busybox = p("total 8\ndrwxr-xr-x    2 0        0             4096 Jan  5  2020 Мои файлы\n-rw-r--r--    1 1000     1000            7 Dec 24 13:05 a -> b\nlrwxrwxrwx    1 0        0                7 Dec 24 13:05 sh -> busybox\ncrw-rw-rw-    1 0        0           1,   3 Dec 24 13:05 null\n")

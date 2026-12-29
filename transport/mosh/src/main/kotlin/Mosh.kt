@@ -52,6 +52,8 @@ private class MoshTransport(private val context: Context, private val spec: Sess
     }
 
     override fun write(data: ByteArray, offset: Int, length: Int) { synchronized(lock) { client }?.write(data, offset, length) }
+    /** Mosh itself carries only the screen, so this logs in over SSH again. */
+    override val attachments = Attachments { name, input, bytes, progress -> SshLink(requireNotNull(spec.endpoint), env).use { it.connect(); it.attach(name, input, bytes, progress) } }
     override fun resize(size: PtySize) { synchronized(lock) { this.size = size; client }?.resize(size) }
     override fun close() { val (l, c) = synchronized(lock) { closed = true; link to client }; l?.close(); c?.close() }
 }

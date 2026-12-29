@@ -214,5 +214,16 @@
     <string name="sftp_missing">Sunucuda SFTP programı yok. Genellikle sftp-server adını taşır ve OpenSSH ile gelir</string>
     <string name="sftp_not_started">SFTP programı sunucuda başlamadı</string>
     <string name="sftp_noise">Sunucu veri yerine metin gönderdi. Bu metin .bashrc veya benzeri bir dosyadan gelebilir</string>
+    <string name="adb_shell">Shizuku ile ADB izinleri</string>
+    <string name="adb_shell_hint">Komutlar “adb shell” içindeki gibi çalışır. Shizuku uygulaması kurulu ve başlatılmış olmalıdır</string>
+    <string name="shizuku_off">Shizuku çalışmıyor. Shizuku uygulamasını açıp başlatın ve yeniden deneyin. Telefon yeniden başlatıldığında tekrar başlatılması gerekir</string>
+    <string name="shizuku_denied">Shizuku erişime izin vermedi. Shizuku uygulamasını açın ve uygulama listesinde Tap2Shell’e izin verin</string>
+    <string name="shizuku_stopped">Shizuku durduruldu</string>
+    <string name="attach">Dosya ekle</string>
+    <string name="not_connected">Bağlı değil</string>
+    <string name="keys_hint">Düzenlemek için tuşları sürükleyin. Menüsü için bir tuşa dokunun</string>
+    <string name="all_keys">Tüm tuşlar: basılı tutup yukarı sürükleyin veya eklemek için dokunun</string>
+    <string name="drop_remove">Kaldırmak için buraya bırakın</string>
+    <string name="shizuku_silent">Shizuku çalışıyor ancak yanıt vermiyor. Shizuku uygulamasını açıp yeniden deneyin</string>
     <plurals name="active"><item quantity="one">%d etkin bağlantı</item><item quantity="other">%d etkin bağlantı</item></plurals>
 </resources>

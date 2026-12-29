@@ -214,5 +214,16 @@
     <string name="sftp_missing">Máy chủ không có chương trình SFTP. Chương trình này thường tên là sftp-server và đi kèm OpenSSH</string>
     <string name="sftp_not_started">Chương trình SFTP không khởi động được trên máy chủ</string>
     <string name="sftp_noise">Máy chủ gửi văn bản thay vì dữ liệu. Văn bản có thể đến từ .bashrc hoặc tệp tương tự</string>
+    <string name="adb_shell">Quyền ADB qua Shizuku</string>
+    <string name="adb_shell_hint">Lệnh chạy như trong “adb shell”. Ứng dụng Shizuku phải được cài đặt và khởi động</string>
+    <string name="shizuku_off">Shizuku chưa chạy. Hãy mở ứng dụng Shizuku, khởi động rồi thử lại. Sau khi khởi động lại điện thoại, cần khởi động lại Shizuku</string>
+    <string name="shizuku_denied">Shizuku không cho phép truy cập. Hãy mở ứng dụng Shizuku và cho phép Tap2Shell trong danh sách ứng dụng</string>
+    <string name="shizuku_stopped">Shizuku đã dừng</string>
+    <string name="attach">Đính kèm tệp</string>
+    <string name="not_connected">Chưa kết nối</string>
+    <string name="keys_hint">Kéo các phím để sắp xếp. Chạm vào phím để mở menu</string>
+    <string name="all_keys">Tất cả các phím: giữ và kéo lên, hoặc chạm để thêm</string>
+    <string name="drop_remove">Thả vào đây để xóa</string>
+    <string name="shizuku_silent">Shizuku đang chạy nhưng không phản hồi. Hãy mở ứng dụng Shizuku rồi thử lại</string>
     <plurals name="active"><item quantity="other">%d kết nối đang hoạt động</item></plurals>
 </resources>

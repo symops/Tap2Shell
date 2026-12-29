@@ -93,3 +93,15 @@ fun androidx.test.uiautomator.UiDevice.openLocalShell() {
     waitFor("the local shell in the list") { findObjects(text).size >= app.sessions.terminals.value.count { it.title == name } + 2 }
     findObjects(text).last().click()
 }
+
+/** On failure, saves a screenshot and the view hierarchy to /sdcard/Android/data/<package>/files. */
+class Snapshot(private val after: () -> Unit = {}) : org.junit.rules.TestWatcher() {
+    /** An @After method would run before the snapshot. */
+    override fun finished(t: org.junit.runner.Description) = after()
+    override fun failed(e: Throwable, t: org.junit.runner.Description) { runCatching {
+        onMain { app.settings.update { it.copy(blockScreenshots = false, hideFromAccessibility = false) } }; Thread.sleep(800)
+        val dir = app.getExternalFilesDir(null)!!; val d = androidx.test.uiautomator.UiDevice.getInstance(inst); d.takeScreenshot(java.io.File(dir, t.methodName + ".png")); d.dumpWindowHierarchy(java.io.File(dir, t.methodName + ".xml"))
+        val logs = kotlinx.coroutines.runBlocking { app.dao.allConnections() }.joinToString("\n") { "== ${it.title}\n" + app.logs.lines(app.logs.key(it)).value.joinToString("\n") }
+        java.io.File(dir, t.methodName + ".log").writeText(logs + onMain { app.sessions.terminals.value.joinToString("") { "\n== screen ${it.title} ${it.state.value}\n" + it.terminal.emulator?.screen?.transcriptText.orEmpty().takeLast(1500) } })
+    } }
+}

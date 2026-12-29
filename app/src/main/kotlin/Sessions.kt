@@ -19,14 +19,20 @@ import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.InetAddress
+
+class Upload(val name: String) { val bytes = MutableStateFlow(0L); @Volatile var cancelled = false }
 
 enum class State { CONNECTING, CONNECTED, CLOSED }
 
 class LiveSession(val id: Long, val title: String, val connection: Connection?, val snippet: String?) : TerminalSessionClient, TerminalSession.StateListener, Reconnecting.Events {
     val state = MutableStateFlow(State.CONNECTING)
     lateinit var terminal: TerminalSession
+    lateinit var transport: TerminalTransport
+    val upload = MutableStateFlow<Upload?>(null)
+    private val uploads = kotlinx.coroutines.sync.Mutex()
     /** The view showing the session now. */
     var host: com.termux.view.TerminalHost? = null
     val view get() = host?.terminal
@@ -74,9 +80,21 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     }
     override fun onPasteTextFromClipboard(s: TerminalSession?) = paste()
     fun paste() {
-        host?.scrollToBottom()
-        val t = app.getSystemService<ClipboardManager>()?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString()
+        host?.scrollToBottom(); val clip = app.getSystemService<ClipboardManager>()?.primaryClip; val item = clip?.getItemAt(0)
+        // A copied picture has no useful text: hand it over as a file
+        if (item?.uri != null && item.text == null && clip.description.hasMimeType("image/*") && transport.attachments != null) { app.scope.launch { attach(listOf(item.uri)) }; return }
+        val t = item?.coerceToText(app)?.toString()
         if (!t.isNullOrEmpty()) terminal.emulator?.paste(t)
+    }
+    /** Uploads files and types their paths, so that a program such as Claude Code can open them. */
+    suspend fun attach(uris: List<android.net.Uri>) = uploads.withLock {
+        try {
+            for (u in uris) {
+                val to = transport.attachments ?: throw IOException(app.getString(R.string.not_connected)); val up = Upload(fileName(app, u)); upload.value = up
+                val path = withContext(Dispatchers.IO) { openFile(app, u) { i, size -> to.put(up.name, i, size) { up.bytes.value = it; !up.cancelled } } } ?: break
+                log("attached ${up.name}, ${up.bytes.value} bytes"); terminal.emulator?.paste(path); terminal.write(" ")
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { app.sessions.errors.tryEmit(localized(e.message ?: e.toString())) } finally { upload.value = null }
     }
     override fun onBell(s: TerminalSession) {
         if (app.settings.prefs.value.bell && view != null) app.getSystemService<Vibrator>()?.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
@@ -136,13 +154,13 @@ class Sessions(private val app: App) {
         val e = if (c.type == Protocol.LOCAL) null else endpoint(c).let { if (quickUser == null) it else Endpoint(it.host, it.port, Credentials(quickUser)) }
         val snippet = c.snippetId?.takeIf { c.type != Protocol.TELNET }?.let { app.dao.snippet(it)?.content }
         val s = LiveSession(nextId++, c.title, c, snippet); app.logs.start(c)
-        val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding)
+        val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding, adb = c.adb)
         val provider = app.providers.getValue(c.type)
         val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s, c)) else {
             val prompter = Remembering(app.prompts.prompter(s))
             Reconnecting({ app.settings.prefs.value.reconnect }, app.network, s) { prompter.again(); provider.create(spec, env(prompter, c)) }
         }
-        s.terminal = TerminalSession(transport, app.settings.prefs.value.scrollback, s, s)
+        s.transport = transport; s.terminal = TerminalSession(transport, app.settings.prefs.value.scrollback, s, s)
         terminals.update { it + s }; dropFinishedTwins(s); changed()
         if (c.id != 0L) { app.dao.touch(c.id, System.currentTimeMillis()); ConnectionsWidget.refresh(app) }
         return s

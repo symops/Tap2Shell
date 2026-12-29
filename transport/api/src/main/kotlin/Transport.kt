@@ -1,5 +1,6 @@
 package com.symo.tap2shell.transport
 
+import java.io.InputStream
 import java.net.InetAddress
 
 /** Pseudo-terminal size, in characters and in pixels. */
@@ -18,11 +19,35 @@ interface TerminalTransport {
     fun close()
     /** The phone's network has changed. Must not block; must close a connection whose address is gone. */
     fun networkChanged() {}
+    /** null if files cannot be handed to programs in this shell. */
+    val attachments: Attachments? get() = null
 
     interface Sink {
         fun onData(data: ByteArray, offset: Int, length: Int)
         /** [error] == null means a normal end. */
         fun onClosed(exitCode: Int, error: String?)
+    }
+}
+
+/** Puts a file where programs in the shell can read it, to refer to it by its path. */
+fun interface Attachments {
+    /** Blocks. [size] is negative if unknown; [progress] returns false to cancel. Returns the path, or null if cancelled. */
+    fun put(name: String, input: InputStream, size: Long, progress: (Long) -> Boolean): String?
+
+    companion object {
+        /** A name that needs no quoting in a shell and hides nothing: letters of any language, digits and a few safe signs. */
+        fun safeName(name: String): String = name.substringAfterLast('/').map { if (it.isLetterOrDigit() || it in "._-+") it else '_' }.joinToString("").trimStart('.', '-').takeLast(100).ifEmpty { "file" }
+        /** "a.png", "a-2.png", "a-3.png"... until [taken] says no. */
+        fun freeName(name: String, taken: (String) -> Boolean): String {
+            val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+            return generateSequence(1) { it + 1 }.map { if (it == 1) name else name.take(dot) + "-$it" + name.drop(dot) }.first { !taken(it) }
+        }
+        /** For shells on this device. */
+        fun into(dir: java.io.File) = Attachments { name, input, _, progress ->
+            dir.mkdirs(); val f = java.io.File(dir, freeName(safeName(name)) { java.io.File(dir, it).exists() }); var done = 0L; val b = ByteArray(65536)
+            val whole = try { f.outputStream().use { o -> while (true) { val n = input.read(b); if (n < 0) break; o.write(b, 0, n); done += n; if (!progress(done)) return@use false }; true } } catch (e: Exception) { f.delete(); throw e }
+            if (whole) f.path else { f.delete(); null }
+        }
     }
 }
 
@@ -57,6 +82,8 @@ class SessionSpec(
     val moshCommand: String? = null,
     val agentForwarding: Boolean = false,
     val termType: String = "xterm-256color",
+    /** A local shell with the permissions of adb instead of those of the app. */
+    val adb: Boolean = false,
 )
 
 data class HostKeyInfo(val host: String, val type: String, val keyBase64: String, val fingerprint: String)

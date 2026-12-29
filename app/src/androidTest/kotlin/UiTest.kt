@@ -2,12 +2,16 @@ package com.symo.tap2shell
 
 import android.content.Intent
 import android.graphics.Color
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowInsets
 import androidx.test.uiautomator.*
 import com.symo.tap2shell.data.*
+import com.symo.tap2shell.transport.Credentials
+import com.symo.tap2shell.transport.Endpoint
 import com.symo.tap2shell.transport.IpFamily
 import com.symo.tap2shell.transport.Protocol
+import com.symo.tap2shell.transport.ssh.SshLink
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -20,16 +24,15 @@ class UiTest {
     private fun s(id: Int) = app.getString(id)
     private fun find(by: BySelector, ms: Long = 10_000): UiObject2 = d.wait(Until.findObject(by), ms) ?: throw AssertionError("not on screen: $by")
     private fun tap(id: Int) { runCatching { find(By.text(s(id)), 1500) }.getOrElse { find(By.desc(s(id))) }.click() }
+    /** Each Android version uses its own server, because some tests kill all connections there. */
+    private val mine = servers[(servers.size - if (android.os.Build.VERSION.SDK_INT >= 30) 1 else 2).coerceAtLeast(0)]
     private val live get() = app.sessions.terminals.value.last()
     private fun screen(l: LiveSession = live) = onMain { l.terminal.emulator?.screen?.transcriptText.orEmpty() }
     private fun type(t: String) = onMain { live.terminal.write(t) }
     private fun bounds() = onMain { android.graphics.Rect().also { r -> val p = IntArray(2); live.host!!.getLocationOnScreen(p); r.set(p[0], p[1], p[0] + live.host!!.width, p[1] + live.host!!.height) } }
     private fun imeShown() = onMain { androidx.core.view.ViewCompat.getRootWindowInsets(live.host!!)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
 
-    /** On failure, saves a screenshot and the view hierarchy to /sdcard/Android/data/<package>/files. */
-    @get:Rule val onFailure = object : org.junit.rules.TestWatcher() {
-        override fun failed(e: Throwable, t: org.junit.runner.Description) { runCatching { onMain { app.settings.update { it.copy(blockScreenshots = false, hideFromAccessibility = false) } }; Thread.sleep(800); val dir = app.getExternalFilesDir(null)!!; d.takeScreenshot(java.io.File(dir, t.methodName + ".png")); d.dumpWindowHierarchy(java.io.File(dir, t.methodName + ".xml")) } }
-    }
+    @get:Rule val onFailure = Snapshot()
     private fun field(id: Int, v: String) { find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(id)))).text = v }
     /** Precisely timed touches: UiDevice waits for the idle state between gestures. */
     private fun touch(x: Int, y1: Int, y2: Int, steps: Int) {
@@ -49,7 +52,7 @@ class UiTest {
 
     @Test fun createConnectionByHandAndLogIn() {
         find(By.desc(s(R.string.add))).click()
-        field(R.string.name, "bench"); field(R.string.address, HOST); field(R.string.port, "${servers.last().base}")
+        field(R.string.name, "bench"); field(R.string.address, HOST); field(R.string.port, "${mine.base}")
         find(By.desc(s(R.string.save))).click(); find(By.desc(s(R.string.settings))); d.wait(Until.gone(By.desc(s(R.string.save))), 5000); find(By.text("bench")).click()
         field(R.string.username, USER); tap(R.string.ok)
         find(By.text(s(R.string.new_host))); tap(R.string.trust)
@@ -86,7 +89,7 @@ class UiTest {
 
     /** Server substitution: the app must warn and must not send the password without consent. */
     @Test fun changedHostKeyWarns() {
-        fun connect() { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ssh://$USER@$HOST:${servers.last().base}"), app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); tap(R.string.connect) }
+        fun connect() { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ssh://$USER@$HOST:${mine.base}"), app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); tap(R.string.connect) }
         connect(); find(By.text(s(R.string.new_host))); tap(R.string.trust); field(R.string.password, PASS); tap(R.string.ok); waitFor("login") { live.state.value == State.CONNECTED }
         val good = runBlocking { app.dao.hosts().first() }.also { assertTrue("key saved", it.isNotEmpty()) }
         fun flipped(k: String) = java.util.Base64.getDecoder().decode(k).let { it[it.size - 1] = (it.last() + 1).toByte(); java.util.Base64.getEncoder().encodeToString(it) }
@@ -124,7 +127,7 @@ class UiTest {
         repeat(6) { d.swipe(x, r.centerY() + 200, x, r.centerY() - 200, 12); Thread.sleep(400); assertFalse(imeShown()) }
     }
 
-    private fun openSsh(base: Int = servers.last().base): LiveSession {
+    private fun openSsh(base: Int = mine.base): LiveSession {
         runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "bench", host = HOST, port = base, identityId = i)) }
         find(By.text("bench")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust)
         waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; return live
@@ -186,10 +189,25 @@ class UiTest {
         find(By.desc(s(R.string.settings))).click()
         fun scrollTo(t: String) { repeat(15) { if (!d.hasObject(By.text(t))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }; find(By.text(t)) }
         scrollTo(s(R.string.edit_keys)); find(By.text(s(R.string.edit_keys))).click()
-        find(By.text("Home")).click(); find(By.text(s(R.string.delete))).click(); waitFor("deleted") { "HOME" !in KeyLayout.parse(app.settings.prefs.value.keys)[0] }
-        find(By.desc(s(R.string.add_key) + " 1")).click(); find(By.text("~")).click(); waitFor("added") { KeyLayout.parse(app.settings.prefs.value.keys)[0].last() == KeyLayout.text("~") }
-        find(By.text("~")).click(); find(By.text(s(R.string.other_row))).click(); waitFor("moved to the other row") { KeyLayout.parse(app.settings.prefs.value.keys)[1].last() == KeyLayout.text("~") }
-        find(By.text("~")).click(); find(By.text(s(R.string.move_left))).click(); waitFor("moved left") { KeyLayout.parse(app.settings.prefs.value.keys)[1].takeLast(2) == listOf(KeyLayout.text("~"), "KBD") }
+        // The panel is above the list of all keys, where every key is found too
+        fun saved() = KeyLayout.parse(app.settings.prefs.value.keys)
+        fun panel(t: String): UiObject2 { find(By.text(t)); return d.findObjects(By.text(t)).minBy { it.visibleBounds.top } }
+        panel("Home").click(); find(By.text(s(R.string.delete))).click(); waitFor("deleted") { "HOME" !in saved()[0] }
+        val tilde = KeyLayout.text("~"); find(By.desc(s(R.string.add_key) + " 1")).click(); find(By.text(s(R.string.own_text))); d.findObjects(By.text("~")).last().click(); waitFor("added") { saved()[0].last() == tilde }; d.wait(Until.gone(By.text(s(R.string.own_text))), 5000)
+        panel("~").click(); find(By.text(s(R.string.other_row))).click(); waitFor("moved to the other row") { saved()[1].last() == tilde }
+        panel("~").click(); find(By.text(s(R.string.move_left))).click(); waitFor("moved left") { saved()[1].takeLast(2) == listOf(tilde, "KBD") }
+        // Dragging: within a row, to another page, from the list into the panel, out of the panel, and to nowhere
+        fun drag(from: android.graphics.Point, x: Int, y: Int, what: String, ok: () -> Boolean) { Thread.sleep(500); d.drag(from.x, from.y, x, y, 60); waitFor(what + " " + saved()) { ok() } }
+        val esc = panel("Esc").visibleCenter; val pgdn = panel("PgDn").visibleCenter
+        drag(esc, pgdn.x, esc.y, "within a row") { saved()[0].let { it[0] == KeyLayout.text("/") && "ESC" in it.drop(5) } }
+        drag(panel("Esc").visibleCenter, panel("F1").visibleCenter.x, panel("F1").visibleCenter.y, "to another page") { "ESC" !in saved()[0] && saved()[2].take(2) == listOf("ESC", "F1") }
+        val ins = find(By.text("Ins")).visibleCenter; val f7 = panel("F7").visibleCenter
+        Thread.sleep(500); d.swipe(arrayOf(ins, ins, android.graphics.Point(f7.x, (ins.y + f7.y) / 2), f7, f7), 150); waitFor("from the list") { saved()[3].take(2) == listOf("INS", "F7") }
+        assertTrue("the list scrolled along", d.findObjects(By.text("Ins")).size == 2); drag(panel("Ins").visibleCenter, ins.x, ins.y, "removed") { "INS" !in saved()[3] }; assertTrue(d.hasObject(By.text("Ins")))
+        val same = saved(); val f8 = panel("F8").visibleCenter; Thread.sleep(500); d.drag(f8.x, f8.y, d.displayWidth / 2, d.displayHeight / 12, 40); Thread.sleep(700); assertEquals("dropped on the title", same, saved())
+        // Sideways everything still fits
+        fun left(t: String) = d.findObjects(By.text(t)).minBy { it.visibleBounds.left }.visibleCenter // the list is on the right
+        d.setOrientationLeft(); try { waitFor("landscape") { d.displayWidth > d.displayHeight }; Thread.sleep(1500); find(By.text("F7")); val a = left("F7"); val b = left("F8"); drag(a, b.x, b.y, "in landscape") { saved()[3].take(2) == listOf("F8", "F7") } } finally { d.setOrientationNatural(); d.unfreezeRotation() }; Thread.sleep(1500)
         find(By.desc(s(R.string.add_key) + " 1")).click(); find(By.clazz("android.widget.EditText")).text = "echo own %+1"; find(By.text(s(R.string.add))).click(); find(By.text("echo own %+1"))
         find(By.desc(s(R.string.back))).click(); find(By.text(s(R.string.settings))); find(By.desc(s(R.string.back))).click(); openLocal()
         find(By.text("echo own %+1")).click(); waitFor("custom text") { screen().contains("echo own %+1") }; find(By.text("~")).click(); waitFor("character") { screen().contains("%+1~") }; assertFalse(d.hasObject(By.text("Home")))
@@ -264,7 +282,7 @@ class UiTest {
         val done = live; find(By.text(s(R.string.closed))).click(); waitFor("reopened") { done.view != null }; Thread.sleep(1500); assertTrue(done.view != null && screen().contains(app.getString(R.string.session_exit, 3))); d.pressBack(); find(By.desc(s(R.string.settings)))
         // No duplicates: a new session replaces the finished one, and of several finished ones the latest stays
         openLocal(); val third = live; assertEquals(listOf(other, third), app.sessions.terminals.value); Thread.sleep(500); exitToMenu(); onMain { other.terminal.write("exit\r") }
-        waitFor("one finished session") { app.sessions.terminals.value == listOf(other) && other.state.value == State.CLOSED }; assertEquals(1, d.findObjects(By.text(s(R.string.closed))).size)
+        waitFor("one finished session") { app.sessions.terminals.value == listOf(other) && other.state.value == State.CLOSED }; waitFor("one finished session on the screen") { d.findObjects(By.text(s(R.string.closed))).size == 1 }
         // A shell that fails at once keeps its message on screen
         openLocal(); type("exit 1\r"); waitFor("closed") { live.state.value == State.CLOSED }; Thread.sleep(500); assertTrue(screen(), screen().contains(app.getString(R.string.session_exit, 1)))
     }
@@ -276,16 +294,88 @@ class UiTest {
     @Test fun connectionLog() {
         openSsh(); fun log() = d.findObjects(By.textContains("---")).joinToString("\n") { it.text }
         find(By.text(java.util.regex.Pattern.compile("bench.*"))).click(); find(By.text(s(R.string.conn_log))).click(); waitFor("log") { "logged in to $HOST as $USER" in log() }
-        val t = log(); for (x in listOf("Tap2Shell ${BuildConfig.VERSION_NAME}", "DNS: system", "connected to $HOST port ${servers.last().base}", "OpenSSH", "kex: ", "SHA256:", ", new", "host key accepted", "using the saved password", "Authentication succeeded")) assertTrue("no \"$x\" in $t", x in t)
+        val t = log(); for (x in listOf("Tap2Shell ${BuildConfig.VERSION_NAME}", "DNS: system", "connected to $HOST port ${mine.base}", "OpenSSH", "kex: ", "SHA256:", ", new", "host key accepted", "using the saved password", "Authentication succeeded")) assertTrue("no \"$x\" in $t", x in t)
         assertFalse("the password is in the log", PASS in t); find(By.desc(s(R.string.copy_log))).click(); waitFor("copied") { onMain { app.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() } == t }
         d.pressBack(); waitFor("the terminal is back") { live.view != null }; assertEquals(State.CONNECTED, live.state.value); exitToMenu()
         val c = runBlocking { app.dao.allConnections().single() }; val f = app.logs.lines(app.logs.key(c)); waitFor("the end is logged") { f.value.last().endsWith("session closed, exit code 0") }
         runBlocking { app.dao.save(c.copy(port = 1)) }; find(By.text("ssh · $HOST:1")).click(); waitFor("the failure is logged") { f.value.any { "$HOST port 1: " in it } && "session ended: " in f.value.last() }
         assertEquals("one header per attempt", 2, f.value.count { "---" in it })
     }
+    /** Mosh carries only the screen, so the file goes over a separate login; Telnet has no way at all. */
+    @Test fun attachOverMoshAndLocally() {
+        val name = "my ${android.os.Build.VERSION.SDK_INT}.txt"; val file = java.io.File(app.filesDir, name).apply { writeText("over-mosh") }
+        runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "bench", type = Protocol.MOSH, host = HOST, port = mine.base, identityId = i, moshCommand = "mosh-server new -s -c 256 -p ${mine.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8")) }
+        find(By.text("bench")).click(); find(By.text(s(R.string.new_host)), 30_000); tap(R.string.trust); waitFor("login", 40_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; val m = live
+        fun attach(l: LiveSession, path: String) { onMain { l.terminal.write("cat ") }; runBlocking { l.attach(listOf(android.net.Uri.fromFile(file))) }; waitFor("path", 30_000) { screen(l).replace("\n", "").contains(path) }; Thread.sleep(500); onMain { l.terminal.write("\r") }; waitFor("contents") { screen(l).replace("cat ", "").contains("over-mosh") } }
+        attach(m, "cat /home/$USER/.tap2shell/my_"); onMain { m.terminal.write("rm -f ~/.tap2shell/my_*; exit\r") }; waitFor("closed", 30_000) { m.state.value == State.CLOSED }; find(By.desc(s(R.string.settings)))
+        openLocal(); val home = java.io.File(app.filesDir, "home").path; attach(live, ".tap2shell/my_"); /* the Android shell shifts a long line sideways */ java.io.File(home, ".tap2shell").deleteRecursively(); file.delete()
+    }
+    /** A file from the picker and a copied picture arrive on the server, and their paths are typed into the shell. */
+    @Test fun attachInTerminal() {
+        val tag = "att${android.os.Build.VERSION.SDK_INT}"; val text = "file-${System.nanoTime()}"; shell("rm -f /sdcard/Download/$tag.txt")
+        java.io.File(app.getExternalFilesDir(null), tag).writeText(text); shell("cp ${app.getExternalFilesDir(null)}/$tag /sdcard/Download/$tag.txt")
+        fun pick() { find(By.desc(s(R.string.attach))).click(); find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text("$tag.txt"), 20_000).click() }
+        openSsh(); type("rm -f ~/.tap2shell/$tag*; clear; echo ready-$((1 + 1))\r"); waitFor("clean") { screen().contains("ready-2") }
+        try {
+            type("cat "); pick(); waitFor("path typed", 30_000) { screen().replace("\n", "").contains("cat /home/$USER/.tap2shell/$tag.txt") }; Thread.sleep(300); type("\r"); waitFor("contents") { screen().contains(text) }
+            // The same name does not replace the first file
+            type("clear; cat "); pick(); waitFor("another name", 30_000) { screen().replace("\n", "").contains("$tag-2.txt") }; Thread.sleep(300); type("\r"); waitFor("contents") { screen().contains(text) }; assertNull(live.upload.value)
+            // A copied picture. Before Android 10 the test cannot create one: the app has no right to write to the storage
+            if (android.os.Build.VERSION.SDK_INT < 29) return
+            val png = byteArrayOf(-119, 80, 78, 71) + ByteArray(5000) { it.toByte() }
+            val uri = app.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply { put("_display_name", "$tag.png"); put("mime_type", "image/png") })!!
+            try {
+                app.contentResolver.openOutputStream(uri)!!.use { it.write(png) }
+                onMain { app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newUri(app.contentResolver, "picture", uri)) }
+                type("clear; wc -c "); Thread.sleep(500); find(By.desc(s(R.string.paste))).click()
+                waitFor("picture path", 30_000) { screen().replace("\n", "").contains("/.tap2shell/$tag.png") }; Thread.sleep(300); type("\r"); waitFor("size") { screen().contains("5004 /home") }
+            } finally { app.contentResolver.delete(uri, null, null) }
+        } finally { type("\u0003rm -f ~/.tap2shell/$tag*\r"); shell("rm -f /sdcard/Download/$tag.txt") }
+        exitToMenu()
+    }
+    /** The keyboard opens late on a slow device and moves the dialog, so a tap must wait until the button stands still. */
+    private fun steady(by: BySelector) { var last: android.graphics.Rect? = null; var since = 0L; val end = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < end) { val b = runCatching { find(by).visibleBounds }.getOrNull(); if (b == null || b != last) { last = b; since = System.currentTimeMillis() } else if (System.currentTimeMillis() - since > 1500) break; Thread.sleep(150) }
+        find(by).click() }
+    /** Enters a file name; if the list does not get it, tells everything that was on the screen meanwhile. */
+    private fun name(v: String) {
+        val edit = By.clazz("android.widget.EditText"); find(edit).text = v; steady(By.text(s(R.string.ok))); val t0 = System.currentTimeMillis(); val seen = LinkedHashSet<String>()
+        while (System.currentTimeMillis() - t0 < 15_000) {
+            val open = d.hasObject(edit); if (!open && d.hasObject(By.text(v))) return
+            val now = runCatching { d.findObjects(By.pkg(pkg).text(java.util.regex.Pattern.compile("(?s).+"))).map { it.text } }.getOrDefault(emptyList()).toString(); if (seen.add(now)) Log.i("T2S", "name $v, dialog $open: $now"); Thread.sleep(100)
+        }
+        throw AssertionError("no $v; seen: $seen")
+    }
+    /** On old Android the keyboard may stay after a dialog, and then the first Back only hides it. */
+    private fun backTo(by: BySelector) { d.pressBack(); if (d.wait(Until.findObject(by), 4000) == null) { d.pressBack(); find(by) } }
+    /** The whole file screen through the system picker: upload, no silent overwrite, download, new folder, rename, delete. */
+    @Test fun filesScreenOverScp() = filesScreen(true)
+    @Test fun filesScreenOverSftp() = filesScreen(false)
+    private fun filesScreen(scp: Boolean) {
+        val base = mine.base
+        val tag = "t2s-${android.os.Build.VERSION.SDK_INT}-${if (scp) "scp" else "sftp"}"; val local = "$tag.txt"; val text = "file-${System.nanoTime()}"
+        val l = SshLink(Endpoint(HOST, base, Credentials(USER, PASS)), Answers().env); l.connect(); val home = "/home/$USER/$tag"; l.exec("rm -rf $home; mkdir $home; mkdir $home/sub", 10_000)
+        shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); java.io.File(app.getExternalFilesDir(null), local).writeText(text); shell("cp ${app.getExternalFilesDir(null)}/$local /sdcard/Download/$local"); assertTrue(shell("cat /sdcard/Download/$local").trim() == text)
+        try {
+            runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "bench", host = HOST, port = base, identityId = i)) }
+            find(By.text("bench")); find(By.desc(s(R.string.more))).click(); find(By.text(s(if (scp) R.string.files_scp else R.string.files))).click(); find(By.text(s(R.string.trust)), 20_000).click(); find(By.text("/home/$USER"), 30_000); find(By.text(tag)).click(); find(By.text(home))
+            fun row(name: String, action: Int) { val y = find(By.text(name)).visibleBounds.centerY(); d.findObjects(By.desc(s(R.string.more))).minBy { kotlin.math.abs(it.visibleBounds.centerY() - y) }.click(); find(By.text(s(action))).click() }
+            fun pick() { find(By.desc(s(R.string.upload))).click(); find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(local), 20_000).click() }
+            pick(); find(By.pkg(pkg).text(local), 20_000); assertEquals(text, l.exec("cat $home/$local", 10_000))
+            l.exec("echo -n mine > $home/$local", 10_000); pick(); find(By.text(app.getString(R.string.file_exists, local)), 20_000); assertEquals("overwritten", "mine", l.exec("cat $home/$local", 10_000)); d.wait(Until.gone(By.text(app.getString(R.string.file_exists, local))), 15_000)
+            row(local, R.string.rename); name("$tag-two"); assertEquals(setOf("sub", "$tag-two"), l.exec("ls -1 $home", 10_000).trim().lines().toSet())
+            shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); row("$tag-two", R.string.download); find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000).click()
+            waitFor("downloaded", 20_000) { shell("cat /sdcard/Download/$tag-two").trim() == "mine" }; find(By.text(home))
+            find(By.desc(s(R.string.new_folder))).click(); name("it's new"); find(By.text("it's new"), 15_000).click(); find(By.text("$home/it's new")); backTo(By.text(home))
+            row("it's new", R.string.delete); find(By.text("$home/it's new")); steady(By.clickable(true).hasDescendant(By.text(s(R.string.delete)))); assertTrue(d.wait(Until.gone(By.text("it's new")), 15_000)); find(By.text("sub")); assertFalse("it's new" in l.exec("ls $home", 10_000))
+            // The server drops the connection: an error, and the screen can be left
+            l.exec("pkill -u $USER -f '[s]shd.*notty' ; true", 10_000)
+            val before = app.sessions.files.value.single(); waitFor("drop noticed", 20_000) { !before.link!!.isConnected }; find(By.text("sub")).click(); waitFor("not hanging", 25_000) { !d.hasObject(By.clazz("android.widget.ProgressBar")) }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); waitFor("closed") { app.sessions.files.value.isEmpty() }
+        } finally { shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); l.close(); SshLink(Endpoint(HOST, base, Credentials(USER, PASS)), Answers().env).use { it.connect(); it.exec("rm -rf $home", 10_000) } }
+    }
     /** A server without the SFTP program: SCP is first in the menu, the SFTP error explains itself and leads to SCP without another login. */
     @Test fun filesOverScpWhenThereIsNoSftp() {
-        val port = servers.last().base + 3; runBlocking { app.dao.save(Connection(name = "bench", host = HOST, port = port)) }
+        val port = mine.base + 3; runBlocking { app.dao.save(Connection(name = "bench", host = HOST, port = port)) }
         fun menu(id: Int) { find(By.text("bench")); find(By.desc(s(R.string.more))).click(); val a = find(By.text(s(R.string.files_scp))).visibleBounds.top; assertTrue("SCP must be above SFTP", a < find(By.text(s(R.string.files))).visibleBounds.top); find(By.text(s(id))).click() }
         fun login() { field(R.string.username, USER); tap(R.string.ok); if (d.wait(Until.hasObject(By.text(s(R.string.trust))), 6000)) tap(R.string.trust); find(By.text("$USER@$HOST")); field(R.string.password, PASS); tap(R.string.ok) }
         // Several times: the drop that JSch may cause depends on timing
@@ -331,7 +421,7 @@ class UiTest {
             find(By.desc(s(R.string.settings))).click(); repeat(15) { if (!d.hasObject(By.text(s(R.string.dns_servers)))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }
             field(R.string.dns_servers, "dns.google"); Thread.sleep(500); assertEquals("names are not accepted", "", app.settings.prefs.value.dns); val at = "127.0.0.1:${dns.port}"
             find(By.clazz("android.widget.EditText").text("dns.google")).text = at; waitFor("saved") { app.settings.prefs.value.dns == at }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings)))
-            runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "byname", host = "bench.t2s.test", port = servers.last().base, identityId = i)); app.dao.save(Connection(name = "unknown", host = "nowhere.t2s.test", identityId = i)) }
+            runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "byname", host = "bench.t2s.test", port = mine.base, identityId = i)); app.dao.save(Connection(name = "unknown", host = "nowhere.t2s.test", identityId = i)) }
             find(By.text("byname")).click(); find(By.text(s(R.string.new_host))); tap(R.string.trust); waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; Thread.sleep(500); exitToMenu()
             find(By.text("unknown")).click(); waitFor("explained") { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.dns_not_found)) }
         }
@@ -339,7 +429,7 @@ class UiTest {
 
     /** The choice is saved, takes effect, explains itself, and is hidden for hosts behind a jump host. */
     @Test fun ipVersionOfConnection() {
-        val c = runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.connection(app.dao.save(Connection(name = "bench", host = HOST, port = servers.last().base, identityId = i)))!! }
+        val c = runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.connection(app.dao.save(Connection(name = "bench", host = HOST, port = mine.base, identityId = i)))!! }
         fun edit() { find(By.text("bench")).longClick(); find(By.text(s(R.string.address))) }
         edit(); find(By.text(s(R.string.ip_auto))).click(); find(By.text(s(R.string.ip_v6))).click(); find(By.desc(s(R.string.save))).click()
         waitFor("saved") { runBlocking { app.dao.connection(c.id) }!!.family == IpFamily.V6 }; find(By.desc(s(R.string.settings)))

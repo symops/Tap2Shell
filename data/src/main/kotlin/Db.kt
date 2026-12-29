@@ -42,6 +42,9 @@ data class Connection(
     @ColumnInfo(defaultValue = "AUTO") val family: IpFamily = IpFamily.AUTO,
 ) : Row {
     val title get() = name.ifBlank { host.ifBlank { type.name } }
+    /** A local shell has no address, so this field tells whose permissions it uses. */
+    val adb get() = type == Protocol.LOCAL && host == ADB
+    companion object { const val ADB = "adb" }
 }
 
 @Entity(tableName = "forwards", foreignKeys = [ForeignKey(Connection::class, ["id"], ["connectionId"], onDelete = ForeignKey.CASCADE)],

@@ -8,6 +8,7 @@
 | ncurses | MIT-style (X11) | inside `libmosh-client.so` |
 | Termux terminal-emulator, terminal-view | Apache-2.0 | `terminal/vendor` |
 | JSch (mwiede) | BSD-3-Clause | SSH and SFTP |
+| Shizuku API | MIT | local shell with ADB permissions |
 | Bouncy Castle | MIT-style | SSH algorithms |
 | AndroidX, Jetpack Compose, Kotlin | Apache-2.0 | the app |
 

@@ -214,5 +214,16 @@
     <string name="sftp_missing">На серверы няма праграмы SFTP. Звычайна яна называецца sftp-server і ўваходзіць у склад OpenSSH</string>
     <string name="sftp_not_started">Праграма SFTP на серверы не запусцілася</string>
     <string name="sftp_noise">Сервер даслаў старонні тэкст замест даных. Магчыма, яго выводзіць .bashrc ці падобны файл</string>
+    <string name="adb_shell">Правы ADB праз Shizuku</string>
+    <string name="adb_shell_hint">Каманды выконваюцца як у «adb shell». Праграма Shizuku павінна быць усталявана і запушчана</string>
+    <string name="shizuku_off">Shizuku не запушчаны. Адкрыйце праграму Shizuku, запусціце яго і паўтарыце. Пасля перазагрузкі тэлефона яго трэба запускаць зноў</string>
+    <string name="shizuku_denied">Shizuku не даў доступ. Адкрыйце праграму Shizuku і дазвольце Tap2Shell у спісе праграм</string>
+    <string name="shizuku_stopped">Shizuku спынены</string>
+    <string name="attach">Прымацаваць файл</string>
+    <string name="not_connected">Няма падключэння</string>
+    <string name="keys_hint">Перацягвайце клавішы, каб расставіць іх. Націсніце клавішу, каб адкрыць яе меню</string>
+    <string name="all_keys">Усе клавішы: утрымлівайце і перацягніце ўверх або націсніце, каб дадаць</string>
+    <string name="drop_remove">Адпусціце тут, каб выдаліць</string>
+    <string name="shizuku_silent">Shizuku запушчаны, але не адказвае. Адкрыйце праграму Shizuku і паўтарыце</string>
     <plurals name="active"><item quantity="one">%d актыўнае падключэнне</item><item quantity="few">%d актыўныя падключэнні</item><item quantity="many">%d актыўных падключэнняў</item><item quantity="other">%d актыўнага падключэння</item></plurals>
 </resources>

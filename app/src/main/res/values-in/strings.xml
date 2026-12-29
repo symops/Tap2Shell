@@ -214,5 +214,16 @@
     <string name="sftp_missing">Program SFTP tidak ada di server. Biasanya bernama sftp-server dan termasuk dalam OpenSSH</string>
     <string name="sftp_not_started">Program SFTP tidak berjalan di server</string>
     <string name="sftp_noise">Server mengirim teks, bukan data. Teks itu mungkin berasal dari .bashrc atau berkas serupa</string>
+    <string name="adb_shell">Izin ADB melalui Shizuku</string>
+    <string name="adb_shell_hint">Perintah berjalan seperti di “adb shell”. Aplikasi Shizuku harus terpasang dan dimulai</string>
+    <string name="shizuku_off">Shizuku tidak berjalan. Buka aplikasi Shizuku, mulai, lalu coba lagi. Setelah ponsel dimulai ulang, Shizuku harus dimulai lagi</string>
+    <string name="shizuku_denied">Shizuku tidak mengizinkan akses. Buka aplikasi Shizuku dan izinkan Tap2Shell di daftar aplikasi</string>
+    <string name="shizuku_stopped">Shizuku dihentikan</string>
+    <string name="attach">Lampirkan berkas</string>
+    <string name="not_connected">Tidak terhubung</string>
+    <string name="keys_hint">Seret tombol untuk menatanya. Ketuk tombol untuk membuka menunya</string>
+    <string name="all_keys">Semua tombol: tahan dan seret ke atas, atau ketuk untuk menambahkan</string>
+    <string name="drop_remove">Lepaskan di sini untuk menghapus</string>
+    <string name="shizuku_silent">Shizuku berjalan tetapi tidak merespons. Buka aplikasi Shizuku, lalu coba lagi</string>
     <plurals name="active"><item quantity="other">%d koneksi aktif</item></plurals>
 </resources>

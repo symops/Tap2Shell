@@ -3,6 +3,7 @@ package com.symo.tap2shell.transport.pty
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import com.symo.tap2shell.transport.Attachments
 import com.symo.tap2shell.transport.PtySize
 import com.symo.tap2shell.transport.TerminalTransport
 import java.io.FileInputStream
@@ -21,6 +22,7 @@ class PtyProcessTransport(
     private val argv: List<String>,
     private val env: Map<String, String>,
     private val cwd: String,
+    override val attachments: Attachments? = null,
 ) : TerminalTransport {
     private val lock = Any()
     private var pfd: ParcelFileDescriptor? = null

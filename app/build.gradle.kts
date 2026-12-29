@@ -17,8 +17,8 @@ android {
         applicationId = "com.symo.tap2shell"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 8
-        versionName = "1.2.4"
+        versionCode = 9
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         if (!perAbi) ndk { abiFilters += abis }
     }
@@ -48,7 +48,7 @@ dependencies {
     implementation(project(":data")); implementation(project(":terminal"))
     // The protocol registry is App.kt; to drop a protocol, remove its line here and there.
     implementation(project(":transport:ssh")); implementation(project(":transport:telnet"))
-    implementation(project(":transport:local")); implementation(project(":transport:mosh"))
+    implementation(project(":transport:local")); implementation(project(":transport:shizuku")); implementation(project(":transport:mosh"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui); implementation(libs.compose.material3); implementation(libs.compose.icons)
     implementation(libs.activity.compose); implementation(libs.navigation.compose); implementation(libs.lifecycle.compose)

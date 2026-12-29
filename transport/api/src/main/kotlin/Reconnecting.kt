@@ -96,6 +96,7 @@ class Reconnecting(
 
     override fun write(data: ByteArray, offset: Int, length: Int) { synchronized(lock) { inner }?.write(data, offset, length) }
     override fun resize(size: PtySize) { synchronized(lock) { this.size = size; inner }?.resize(size) }
+    override val attachments get() = synchronized(lock) { inner }?.attachments
     override fun close() { synchronized(lock) { closed = true; lock.notifyAll(); inner }?.close(); unlisten() }
 
     private companion object {

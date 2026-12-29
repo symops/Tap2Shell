@@ -128,11 +128,13 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     var search by rememberSaveable(id) { mutableStateOf<String?>(null) }; val rows = remember(p.keys) { KeyLayout.parse(p.keys) }
     var taps by remember { mutableIntStateOf(0) }; val ownKeyboard = !p.extraKeys || rows.take(2).none { KeyLayout.KEYBOARD in it }
     fun reconnect() { app.sessions.close(s); act.open(s.connection!!, QuickConnect.parse(s.title)?.user?.takeIf { s.connection.id == 0L }) }
+    val scope = app.scope; val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { u -> if (u.isNotEmpty()) scope.launch { s.attach(u) } }
+    val attach: (() -> Unit)? = if (s.connection?.type != Protocol.TELNET) { { pickFiles.launch(arrayOf("*/*")) } } else null; val upload by s.upload.collectAsStateWithLifecycle()
     var end by remember(s) { mutableStateOf(false) }
     fun close() { app.sessions.close(s); act.nav.popBackStack("home", false) }
     fun disconnect() { if (state == State.CLOSED) close() else end = true }
     if (end) AskDisconnect(s, { end = false }, ::close)
-    val log: (() -> Unit)? = s.connection?.takeIf { it.type != Protocol.LOCAL }?.let { c -> { act.log(c) } }
+    val log: (() -> Unit)? = s.connection?.takeIf { it.type != Protocol.LOCAL || it.adb }?.let { c -> { act.log(c) } }
     fun font(d: Int) = app.settings.update { it.copy(fontSize = (it.fontSize + d).coerceIn(6, 40)) }
     DisposableEffect(p.keepScreenOn) { val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON; if (p.keepScreenOn) a.window.addFlags(f); onDispose { a.window.clearFlags(f) } }
     LaunchedEffect(s) { s.ended.collect { s.host?.let(::hideKeyboard); act.nav.popBackStack("home", false) } }
@@ -150,6 +152,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                     if (log != null) { if (all.size > 1) HorizontalDivider(); DropdownMenuItem({ Text(stringResource(R.string.conn_log)) }, { pickSession = false; log() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Subject, null) }) } }
             }
             if (state == State.CONNECTING) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (attach != null && state == State.CONNECTED) IconButton(attach) { Icon(Icons.Default.AttachFile, stringResource(R.string.attach)) }
             if (state == State.CLOSED) IconButton(::reconnect) { Icon(Icons.Default.Refresh, stringResource(R.string.reconnect)) }
             IconButton({ search = "" }) { Icon(Icons.Default.Search, stringResource(R.string.search)) }
             IconButton({ s.paste() }) { Icon(Icons.Default.ContentPaste, stringResource(R.string.paste)) }
@@ -178,8 +181,10 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                 val px = (p.fontSize * dens).toInt(); if (v.tag != px) { v.tag = px; v.setTextSize(px) }
             }
         }
-            if (!p.topBar && query == null) Floating(s, state, taps, ownKeyboard, all, snippets, Modifier.align(Alignment.TopEnd), { search = "" }, act::show, ::reconnect, ::disconnect, log)
+            if (!p.topBar && query == null) Floating(s, state, taps, ownKeyboard, all, snippets, Modifier.align(Alignment.TopEnd), { search = "" }, act::show, ::reconnect, ::disconnect, log, attach)
         }
+        upload?.let { u -> val n by u.bytes.collectAsStateWithLifecycle(); Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${u.name} · ${android.text.format.Formatter.formatShortFileSize(a, n)}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis); TextButton({ u.cancelled = true }) { Text(stringResource(R.string.cancel)) } } }
         if (p.extraKeys) ExtraKeys(s, mods, rows)
     }
 }
@@ -197,7 +202,7 @@ private fun toggleKeyboard(s: LiveSession) {
  * by themselves; without a connection they stay, to show the state and offer to reconnect.
  */
 @Composable private fun Floating(s: LiveSession, state: State, taps: Int, keyboard: Boolean, all: List<LiveSession>, snippets: List<com.symo.tap2shell.data.Snippet>, modifier: Modifier,
-    search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit, log: (() -> Unit)?) {
+    search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit, log: (() -> Unit)?, attach: (() -> Unit)?) {
     var visible by remember { mutableStateOf(true) }; var menu by remember { mutableStateOf(false) }; var pick by remember { mutableStateOf(false) }; var used by remember { mutableIntStateOf(0) }
     LaunchedEffect(taps, used, menu, state) { visible = true; if (!menu && state == State.CONNECTED) { delay(3000); visible = false } }
     if (!visible) return
@@ -216,6 +221,7 @@ private fun toggleKeyboard(s: LiveSession) {
                     if (all.size > 1) { all.forEach { o -> DropdownMenuItem({ Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { menu = false; if (o !== s) show(o) }, trailingIcon = if (o === s) { { Icon(Icons.Default.Check, null) } } else null) }; HorizontalDivider() }
                     if (state == State.CLOSED) Item(R.string.reconnect, Icons.Default.Refresh, reconnect)
                     Item(R.string.search, Icons.Default.Search, search); Item(R.string.paste, Icons.Default.ContentPaste) { s.paste() }
+                    if (attach != null && state == State.CONNECTED) Item(R.string.attach, Icons.Default.AttachFile, attach)
                     DropdownMenuItem({ Text(stringResource(R.string.snippets)) }, { pick = true }, leadingIcon = { Icon(Icons.Default.Code, null) })
                     if (log != null) Item(R.string.conn_log, Icons.AutoMirrored.Filled.Subject, log)
                     Item(R.string.disconnect, Icons.Default.Close, disconnect)

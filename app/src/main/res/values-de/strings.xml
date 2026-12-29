@@ -214,5 +214,16 @@
     <string name="sftp_missing">Auf dem Server fehlt das SFTP-Programm. Es heißt meist sftp-server und gehört zu OpenSSH</string>
     <string name="sftp_not_started">Das SFTP-Programm ist auf dem Server nicht gestartet</string>
     <string name="sftp_noise">Der Server hat fremden Text statt Daten gesendet. Er kann aus .bashrc oder einer ähnlichen Datei stammen</string>
+    <string name="adb_shell">ADB-Rechte über Shizuku</string>
+    <string name="adb_shell_hint">Befehle laufen wie in „adb shell“. Die App Shizuku muss installiert und gestartet sein</string>
+    <string name="shizuku_off">Shizuku läuft nicht. Öffnen Sie die App Shizuku, starten Sie den Dienst und versuchen Sie es erneut. Nach einem Neustart des Telefons muss er neu gestartet werden</string>
+    <string name="shizuku_denied">Shizuku hat den Zugriff nicht erlaubt. Öffnen Sie die App Shizuku und erlauben Sie Tap2Shell in der App-Liste</string>
+    <string name="shizuku_stopped">Shizuku wurde beendet</string>
+    <string name="attach">Datei anhängen</string>
+    <string name="not_connected">Nicht verbunden</string>
+    <string name="keys_hint">Tasten zum Anordnen ziehen. Für das Menü auf eine Taste tippen</string>
+    <string name="all_keys">Alle Tasten: halten und nach oben ziehen oder zum Hinzufügen tippen</string>
+    <string name="drop_remove">Zum Entfernen hier loslassen</string>
+    <string name="shizuku_silent">Shizuku läuft, antwortet aber nicht. Öffnen Sie die App Shizuku und versuchen Sie es erneut</string>
     <plurals name="active"><item quantity="one">%d aktive Verbindung</item><item quantity="other">%d aktive Verbindungen</item></plurals>
 </resources>

@@ -168,6 +168,15 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         return SftpClient(ch)
     }
 
+    /** Uploads a file into a private directory of the user, for a program in the shell. See [Attachments]. */
+    fun attach(name: String, input: InputStream, size: Long, progress: (Long) -> Boolean): String? {
+        open(); val f = ScpClient(this, env.log); val dir = f.ownDir(".tap2shell"); var going = true
+        val path = f.join(dir, Attachments.freeName(Attachments.safeName(name)) { f.exists(f.join(dir, it)) })
+        try { f.upload(input, path, size) { n -> progress(n).also { going = it } } } catch (e: Exception) { runCatching { f.remove(path) }; throw e }
+        if (!going) runCatching { f.remove(path) }
+        return path.takeIf { going }
+    }
+
     fun scp(): RemoteFiles { open(); env.log("SCP: opening"); return ScpClient(this, env.log) }
 
     /** Asks for SFTP once more and returns the exit code and what the server prints instead: JSch drops the channel before they arrive. */

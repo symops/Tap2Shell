@@ -8,6 +8,7 @@ import com.symo.tap2shell.data.*
 import com.symo.tap2shell.transport.TransportProvider
 import com.symo.tap2shell.transport.local.LocalProvider
 import com.symo.tap2shell.transport.mosh.MoshProvider
+import com.symo.tap2shell.transport.shizuku.ShizukuShell
 import com.symo.tap2shell.transport.ssh.SshProvider
 import com.symo.tap2shell.transport.telnet.TelnetProvider
 import kotlinx.coroutines.*
@@ -23,7 +24,7 @@ class App : Application() {
 
     /** Protocol registry. */
     val providers by lazy {
-        listOf<TransportProvider>(SshProvider, TelnetProvider, MoshProvider(this), LocalProvider(this)).associateBy { it.protocol }
+        listOf<TransportProvider>(SshProvider, TelnetProvider, MoshProvider(this), LocalProvider(this) { spec, env -> ShizukuShell(this, spec.termType, env.log) }).associateBy { it.protocol }
     }
     val sessions by lazy { Sessions(this) }
 
