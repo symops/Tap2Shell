@@ -66,7 +66,16 @@ object TerminalThemes {
     private const val SOLAR = "#073642 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #eee8d5 #586e75 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3"
     /** name -> background, foreground, 16 colors (null means the defaults) */
     val all = linkedMapOf("dark" to Triple("#000000", "#e6e6e6", null), "light" to Triple("#ffffff", "#1a1a1a", "#000000 #b3261e #1b7f3b #8a6500 #1f5fbf #8e2a9c #0b7a83 #6b6b6b #555555 #d33a30 #23994a #a67a00 #2f74dd #a93bb8 #12929c #3a3a3a"),
-        "dracula" to Triple("#282a36", "#f8f8f2", ANSI), "solarized-dark" to Triple("#002b36", "#93a1a1", SOLAR), "solarized-light" to Triple("#fdf6e3", "#586e75", SOLAR))
+        "dracula" to Triple("#282a36", "#f8f8f2", ANSI), "solarized-dark" to Triple("#002b36", "#93a1a1", SOLAR), "solarized-light" to Triple("#fdf6e3", "#586e75", SOLAR),
+        "gruvbox-dark" to Triple("#282828", "#ebdbb2", "#282828 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #a89984 #928374 #fb4934 #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2"),
+        "gruvbox-light" to Triple("#fbf1c7", "#3c3836", "#fbf1c7 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #7c6f64 #928374 #9d0006 #79740e #b57614 #076678 #8f3f71 #427b58 #3c3836"),
+        "nord" to Triple("#2e3440", "#d8dee9", "#3b4252 #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #88c0d0 #e5e9f0 #616e88 #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #8fbcbb #eceff4"),
+        "monokai" to Triple("#272822", "#f8f8f2", "#272822 #f92672 #a6e22e #f4bf75 #66d9ef #ae81ff #a1efe4 #f8f8f2 #75715e #f92672 #a6e22e #f4bf75 #66d9ef #ae81ff #a1efe4 #f9f8f5"),
+        "one-dark" to Triple("#282c34", "#abb2bf", "#282c34 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #abb2bf #5c6370 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #ffffff"),
+        "tokyo-night" to Triple("#1a1b26", "#c0caf5", "#15161e #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6 #565f89 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5"),
+        "catppuccin-mocha" to Triple("#1e1e2e", "#cdd6f4", "#45475a #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #bac2de #6c7086 #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #a6adc8"),
+        "catppuccin-latte" to Triple("#eff1f5", "#4c4f69", "#5c5f77 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #6c6f85 #6c6f85 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #4c4f69"),
+        "rose-pine" to Triple("#191724", "#e0def4", "#26233a #eb6f92 #31748f #f6c177 #9ccfd8 #c4a7e7 #ebbcba #e0def4 #6e6a86 #eb6f92 #31748f #f6c177 #9ccfd8 #c4a7e7 #ebbcba #e0def4"))
     fun background(name: String) = android.graphics.Color.parseColor((all[name] ?: all.getValue("dark")).first)
     fun apply(name: String) {
         val (bg, fg, ansi) = all[name] ?: all.getValue("dark"); val p = Properties()
@@ -80,11 +89,11 @@ object TerminalThemes {
 /** Modifier keys of the extra rows: they apply to the next key press only. */
 private class Mods { var ctrl by mutableStateOf(false); var alt by mutableStateOf(false); fun clear() { ctrl = false; alt = false } }
 
-private class ViewClient(val session: LiveSession, val mods: Mods, val host: TerminalHost, val font: (Int) -> Unit, val tapped: () -> Unit) : TerminalViewClient {
+private class ViewClient(val session: LiveSession, val mods: Mods, val host: TerminalHost, val font: (Int) -> Unit, val link: (String) -> Unit, val tapped: () -> Unit) : TerminalViewClient {
     private val view = host.terminal
     override fun onScale(scale: Float): Float { if (abs(scale - 1f) > 0.1f) { font(if (scale > 1) 1 else -1); return 1f }; return scale }
     /** Only the icon opens the keyboard: a tap returns input to the terminal and shows the buttons of the hidden bar. */
-    override fun onSingleTapUp(e: MotionEvent?) { view.requestFocus(); tapped() }
+    override fun onSingleTapUp(e: MotionEvent?) { view.requestFocus(); val u = e?.let(host::linkAt); if (u != null) link(u) else tapped() }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true // no suggestions or dictionary: passwords are typed in a terminal
     override fun shouldUseCtrlSpaceWorkaround() = false
@@ -130,7 +139,8 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     fun reconnect() { app.sessions.close(s); act.open(s.connection!!, QuickConnect.parse(s.title)?.user?.takeIf { s.connection.id == 0L }) }
     val scope = app.scope; val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { u -> if (u.isNotEmpty()) scope.launch { s.attach(u) } }
     val attach: (() -> Unit)? = if (s.connection?.type != Protocol.TELNET) { { pickFiles.launch(arrayOf("*/*")) } } else null; val upload by s.upload.collectAsStateWithLifecycle()
-    var end by remember(s) { mutableStateOf(false) }
+    var end by remember(s) { mutableStateOf(false) }; var link by remember(s) { mutableStateOf<String?>(null) }; val watched by s.watched.collectAsStateWithLifecycle()
+    link?.let { u -> LinkDialog(u) { link = null } }
     fun close() { app.sessions.close(s); act.nav.popBackStack("home", false) }
     fun disconnect() { if (state == State.CLOSED) close() else end = true }
     if (end) AskDisconnect(s, { end = false }, ::close)
@@ -146,10 +156,11 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
         else if (p.topBar) Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ act.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             Box(Modifier.weight(1f)) {
-                Text(s.title + if (all.size > 1 || log != null) "  ▾" else "", Modifier.fillMaxWidth().clickable(all.size > 1 || log != null) { pickSession = true }.padding(vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Text(s.title + "  ▾", Modifier.fillMaxWidth().clickable { pickSession = true }.padding(vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 DropdownMenu(pickSession, { pickSession = false }) { ScreenGuard.ForThisWindow()
                     if (all.size > 1) all.forEach { o -> DropdownMenuItem({ Text(o.title) }, { pickSession = false; act.show(o) }) }
-                    if (log != null) { if (all.size > 1) HorizontalDivider(); DropdownMenuItem({ Text(stringResource(R.string.conn_log)) }, { pickSession = false; log() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Subject, null) }) } }
+                    if (all.size > 1) HorizontalDivider(); if (state != State.CLOSED) WatchItem(watched) { pickSession = false; s.watch(!watched) }
+                    if (log != null) { DropdownMenuItem({ Text(stringResource(R.string.conn_log)) }, { pickSession = false; log() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Subject, null) }) } }
             }
             if (state == State.CONNECTING) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             if (attach != null && state == State.CONNECTED) IconButton(attach) { Icon(Icons.Default.AttachFile, stringResource(R.string.attach)) }
@@ -171,14 +182,15 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
                 TerminalHost(ctx).also { h -> val v = h.terminal
                     TerminalThemes.apply(p.terminalTheme)
                     v.setBackgroundColor(bg); v.isFocusable = true; v.isFocusableInTouchMode = true; v.keepScreenOn = false
-                    v.setTerminalViewClient(ViewClient(s, mods, h, ::font) { taps++ })
-                    v.setTextSize((p.fontSize * dens).toInt()); v.attachSession(s.terminal); s.host = h
+                    v.setTerminalViewClient(ViewClient(s, mods, h, ::font, { link = it }) { taps++ })
+                    v.setTextSize((p.fontSize * dens).toInt()); v.setTypeface(Fonts.typeface(p.font)); h.tag = p.font; v.attachSession(s.terminal); s.host = h; Notices.clear(s)
                     // requestFocus() has no effect before the view is in the window, and a hardware keyboard would stay silent until the first tap.
                     v.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener { override fun onViewAttachedToWindow(x: android.view.View) { x.post { x.requestFocus() } }; override fun onViewDetachedFromWindow(x: android.view.View) {} })
                 }
             }, Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "terminal" },
                 onRelease = { if (s.host === it) s.host = null }) { h -> val v = h.terminal; h.setSpeakable(p.speakTerminal)
                 val px = (p.fontSize * dens).toInt(); if (v.tag != px) { v.tag = px; v.setTextSize(px) }
+                if (h.tag != p.font) { h.tag = p.font; v.setTypeface(Fonts.typeface(p.font)) }
             }
         }
             if (!p.topBar && query == null) Floating(s, state, taps, ownKeyboard, all, snippets, Modifier.align(Alignment.TopEnd), { search = "" }, act::show, ::reconnect, ::disconnect, log, attach)
@@ -204,6 +216,7 @@ private fun toggleKeyboard(s: LiveSession) {
 @Composable private fun Floating(s: LiveSession, state: State, taps: Int, keyboard: Boolean, all: List<LiveSession>, snippets: List<com.symo.tap2shell.data.Snippet>, modifier: Modifier,
     search: () -> Unit, show: (LiveSession) -> Unit, reconnect: () -> Unit, disconnect: () -> Unit, log: (() -> Unit)?, attach: (() -> Unit)?) {
     var visible by remember { mutableStateOf(true) }; var menu by remember { mutableStateOf(false) }; var pick by remember { mutableStateOf(false) }; var used by remember { mutableIntStateOf(0) }
+    val watched by s.watched.collectAsStateWithLifecycle()
     LaunchedEffect(taps, used, menu, state) { visible = true; if (!menu && state == State.CONNECTED) { delay(3000); visible = false } }
     if (!visible) return
     @Composable fun Round(icon: ImageVector, name: String, f: () -> Unit) = FilledTonalIconButton(f, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f))) { Icon(icon, name) }
@@ -223,6 +236,7 @@ private fun toggleKeyboard(s: LiveSession) {
                     Item(R.string.search, Icons.Default.Search, search); Item(R.string.paste, Icons.Default.ContentPaste) { s.paste() }
                     if (attach != null && state == State.CONNECTED) Item(R.string.attach, Icons.Default.AttachFile, attach)
                     DropdownMenuItem({ Text(stringResource(R.string.snippets)) }, { pick = true }, leadingIcon = { Icon(Icons.Default.Code, null) })
+                    if (state != State.CLOSED) WatchItem(watched) { menu = false; s.watch(!watched) }
                     if (log != null) Item(R.string.conn_log, Icons.AutoMirrored.Filled.Subject, log)
                     Item(R.string.disconnect, Icons.Default.Close, disconnect)
                 }
@@ -230,6 +244,14 @@ private fun toggleKeyboard(s: LiveSession) {
         }
     }
 }
+
+@Composable private fun WatchItem(on: Boolean, f: () -> Unit) = DropdownMenuItem({ Text(stringResource(R.string.watch)) }, f, leadingIcon = { Icon(Icons.Default.Notifications, null) }, trailingIcon = if (on) { { Icon(Icons.Default.Check, null) } } else null)
+
+/** The text comes from the server, so the whole address is shown and nothing opens by itself. */
+@Composable private fun LinkDialog(url: String, close: () -> Unit) { val c = LocalContext.current
+    AlertDialog(close, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.open_link)) }, text = { Text(url) },
+        dismissButton = { Row { TextButton(close) { Text(stringResource(R.string.cancel)) }; TextButton({ close(); copyText("link", url, sensitive = false) }) { Text(stringResource(R.string.copy)) } } },
+        confirmButton = { TextButton({ close(); runCatching { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)) } }) { Text(stringResource(R.string.open_)) } }) }
 
 /** Search row in place of the top bar. The up arrow goes to older matches. */
 @Composable private fun SearchBar(s: LiveSession, query: String, change: (String) -> Unit, close: () -> Unit) {

@@ -27,6 +27,7 @@ import com.symo.tap2shell.transport.mosh.MoshProvider
 import com.symo.tap2shell.transport.ssh.KeyInfo
 import com.symo.tap2shell.transport.ssh.KeyKind
 import com.symo.tap2shell.transport.ssh.Keys
+import com.symo.tap2shell.transport.fido.SkKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,6 +91,7 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
         if (v.type != Protocol.TELNET) Pick(stringResource(R.string.run_snippet), listOf<Pair<Long?, String>>(null to stringResource(R.string.none)) + snippets.map { it.id to it.name }, v.snippetId) { c = v.copy(snippetId = it) }
         if (ssh) {
             Pick(stringResource(R.string.via), listOf<Pair<Long?, String>>(null to stringResource(R.string.direct)) + all.filter { it.id != id && it.type == Protocol.SSH }.map { it.id to it.title }, v.viaId) { c = v.copy(viaId = it) }
+            Toggle(stringResource(R.string.keep_session), v.keepSession, stringResource(R.string.keep_session_hint)) { c = v.copy(keepSession = it) }
             if (v.type == Protocol.MOSH) Field(v.moshCommand, { c = v.copy(moshCommand = it) }, stringResource(R.string.mosh_command), hint = MoshProvider.DEFAULT_COMMAND)
             if (v.type == Protocol.SSH) Toggle(stringResource(R.string.agent_forwarding), v.agentForwarding, stringResource(R.string.agent_hint)) { c = v.copy(agentForwarding = it) }
             Toggle(stringResource(R.string.legacy), v.legacyAlgorithms, stringResource(R.string.legacy_hint)) { c = v.copy(legacyAlgorithms = it) }
@@ -100,28 +102,33 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
         confirmButton = { TextButton({ newGroup = null; act.run { c = c?.copy(groupId = app.dao.save(Group(name = n.trim()))) } }, enabled = n.isNotBlank()) { Text(stringResource(R.string.save)) } }) }
 }
 
+private suspend fun forgetPhoneKeys() = withContext(Dispatchers.IO) { runCatching { PhoneKeys.keepOnly(app.dao.allIdentities().mapNotNull { it.phoneKey }.toSet()) } }
+
 @Composable fun IdentityEditor(act: Actions, id: Long) {
     var old by remember { mutableStateOf<Identity?>(null) }; var loaded by remember { mutableStateOf(id == 0L) }
     var name by remember { mutableStateOf("") }; var user by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var phrase by remember { mutableStateOf("") }
     var key by remember { mutableStateOf<KeyInfo?>(null) }; var paste by remember { mutableStateOf<String?>(null) }; var gen by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
+    var phone by remember { mutableStateOf<String?>(null) }; var place by remember { mutableStateOf<PhoneKeys.Place?>(null) }; var inPhone by remember { mutableStateOf(false) }; var cert by remember { mutableStateOf("") }
     val ctx = LocalContext.current; val bad = stringResource(R.string.bad_key)
     LaunchedEffect(id) { if (id != 0L) app.dao.identity(id)?.let { i ->
         old = i; name = i.name; user = i.username
-        withContext(Dispatchers.IO) { pass = Vault.openText(i.password).orEmpty(); phrase = Vault.openText(i.passphrase).orEmpty(); i.privateKey?.let { key = KeyInfo(Vault.open(it), i.publicKey, i.fingerprint, i.passphrase != null) } }
+        withContext(Dispatchers.IO) { pass = Vault.openText(i.password).orEmpty(); phrase = Vault.openText(i.passphrase).orEmpty(); i.privateKey?.let { key = KeyInfo(Vault.open(it), i.publicKey, i.fingerprint, i.passphrase != null) }; cert = i.certificate.orEmpty()
+            i.phoneKey?.let { phone = it; place = PhoneKeys.place(it); key = KeyInfo(ByteArray(0), i.publicKey, i.fingerprint, false) } }
         loaded = true
     } }
-    fun import(b: ByteArray) { key = runCatching { Keys.parse(b, null) }.getOrElse { act.toast(bad); return } }
+    fun import(b: ByteArray) { key = runCatching { Keys.parse(b, null) }.getOrElse { act.toast(if (it.message == SkKey.LOCKED) localized(SkKey.LOCKED) else bad); return } }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) act.run {
         val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { s -> val a = ByteArray(65537); var n = 0; while (n < a.size) { val r = s.read(a, n, a.size - n); if (r < 0) break; n += r }; a.copyOf(n) } }
         if (b.size > 65536) act.toast(bad) else import(b)
     } }
     if (!loaded) return
-    Editor(act, id == 0L, R.string.identity, name.isNotBlank() || user.isNotBlank(), { app.dao.delete(old!!) }, {
+    Editor(act, id == 0L, R.string.identity, name.isNotBlank() || user.isNotBlank(), { app.dao.delete(old!!); forgetPhoneKeys() }, {
         withContext(Dispatchers.Default) {
             var k = key
             // Check a key with its passphrase now, so that an error does not surface when connecting.
             if (k != null && k.encrypted && phrase.isNotEmpty()) k = runCatching { Keys.parse(k!!.privateKey, phrase) }.getOrElse { error(ctx.getString(R.string.bad_passphrase)) }
-            app.dao.save(Identity(id, name.ifBlank { user }.trim(), user.trim(), Vault.seal(pass), k?.privateKey?.let(Vault::seal), Vault.seal(phrase.takeIf { k?.encrypted == true }), k?.publicKey, k?.fingerprint))
+            val c = cert.trim().takeIf { it.isNotEmpty() && k != null }?.let { t -> runCatching { Keys.certificate(t, k!!.publicKey) }.getOrElse { error(ctx.getString(R.string.bad_certificate)) } }
+            app.dao.save(Identity(id, name.ifBlank { user }.trim(), user.trim(), Vault.seal(pass), k?.privateKey?.takeIf { phone == null }?.let(Vault::seal), Vault.seal(phrase.takeIf { k?.encrypted == true }), k?.publicKey, k?.fingerprint, phone, c)); forgetPhoneKeys()
         }
     }) {
         Field(name, { name = it }, stringResource(R.string.name)); Field(user, { user = it }, stringResource(R.string.username)); Field(pass, { pass = it }, stringResource(R.string.password), secret = true, hint = stringResource(R.string.password_hint))
@@ -134,12 +141,21 @@ private fun validPort(s: String) = s.toIntOrNull() in 1..65535
             k.publicKey?.let { SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } }
             k.fingerprint?.let { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
             if (k.encrypted) Field(phrase, { phrase = it }, stringResource(R.string.passphrase), secret = true, hint = stringResource(R.string.password_hint))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { k.publicKey?.let { Button({ ctx.copy(it) }) { Text(stringResource(R.string.copy_public)) } }; OutlinedButton({ key = null; phrase = "" }) { Text(stringResource(R.string.remove_key)) } }
+            if (phone != null) Text(stringResource(when (place) { PhoneKeys.Place.CHIP -> R.string.key_in_chip; PhoneKeys.Place.PROCESSOR -> R.string.key_in_processor; PhoneKeys.Place.SYSTEM -> R.string.key_in_system; null -> R.string.key_gone }), color = if (place == null || place == PhoneKeys.Place.SYSTEM) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            Field(cert, { cert = it }, stringResource(R.string.certificate), hint = stringResource(R.string.certificate_hint))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { k.publicKey?.let { Button({ ctx.copy(it) }) { Text(stringResource(R.string.copy_public)) } }; OutlinedButton({ key = null; phrase = ""; phone = null; cert = "" }) { Text(stringResource(R.string.remove_key)) } }
         }
     }
     if (gen) AlertDialog({ gen = false }, confirmButton = {}, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.generate)) }, text = { Column { KeyKind.entries.forEach { kind ->
-        TextButton({ gen = false; busy = true; act.run { try { key = withContext(Dispatchers.Default) { Keys.generate(kind, "tap2shell") } } finally { busy = false } } }) { Text(kind.name.replace('_', '-') + if (kind == KeyKind.ED25519) " ★" else "") } } } })
-    paste?.let { t -> AlertDialog({ paste = null }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.private_key)) }, text = { Field(t, { paste = it }, "-----BEGIN …", lines = 5) },
+        TextButton({ gen = false; busy = true; act.run { try { key = withContext(Dispatchers.Default) { Keys.generate(kind, "tap2shell") } } finally { busy = false } } }) { Text(kind.name.replace('_', '-') + if (kind == KeyKind.ED25519) " ★" else "") } }
+        TextButton({ gen = false; inPhone = true }) { Text(stringResource(R.string.gen_phone)) }
+        if (SecurityKeys.supported(ctx)) TextButton({ gen = false; busy = true; act.run { try { key = withContext(Dispatchers.IO) { Keys.parse(SkKey.create(app.prompts.prompter(act), "tap2shell").write(), null) } } finally { busy = false } } }) { Text(stringResource(R.string.gen_security_key)) } } })
+    if (inPhone) { val can = remember { PhoneKeys.canConfirm(ctx, app.lock.strongBiometric(act.activity)) }; var confirm by remember { mutableStateOf(can) }
+        AlertDialog({ inPhone = false }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.gen_phone)) }, dismissButton = { TextButton({ inPhone = false }) { Text(stringResource(R.string.cancel)) } },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(stringResource(R.string.gen_phone_hint)); Toggle(stringResource(R.string.confirm_each), confirm, stringResource(if (can) R.string.confirm_each_hint else R.string.confirm_unavailable), can) { confirm = it } } },
+            confirmButton = { TextButton({ inPhone = false; busy = true; act.run { try { val m = withContext(Dispatchers.IO) { PhoneKeys.create(ctx, confirm) }; phone = m.alias; place = m.place
+                key = KeyInfo(ByteArray(0), m.publicLine, Keys.fingerprint(java.util.Base64.getDecoder().decode(m.publicLine.split(' ')[1])), false) } finally { busy = false } } }) { Text(stringResource(R.string.generate)) } }) }
+    paste?.let { t -> AlertDialog({ paste = null }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.private_key)) }, text = { Field(t, { paste = it }, "-----BEGIN …", lines = 5, secret = true) },
         confirmButton = { TextButton({ import((t.trim() + "\n").toByteArray()); paste = null }) { Text(stringResource(R.string.ok)) } }) }
 }
 

@@ -51,6 +51,22 @@ class SpyTest {
         onMain { app.settings.update { it.copy(knownServices = setOf(service), hideFromAccessibility = false) } }
         assertNotNull("the full warning must still appear", d.wait(Until.findObject(By.text(s(R.string.a11y_found))), 10_000)); assertTrue(app.settings.prefs.value.trustedServices.isEmpty())
     }
+    /** A private key being pasted: nothing at all by default, and no readable text even without full hiding. */
+    @Test fun pastedKeyIsNotExposed() {
+        val pem = String(key("ed")).trim(); val lines = pem.lines(); assertTrue(lines.size > 3); val parts = lines.drop(1).dropLast(1).map { it.take(16) }
+        d.wait(Until.findObject(By.text(s(R.string.later))), 10_000)?.click()
+        fun click(by: BySelector) = d.findFresh(by, 15_000).click()
+        click(By.text(s(R.string.identities))); click(By.desc(s(R.string.add))); click(By.text(s(R.string.paste))); click(By.pkg(app.packageName).clazz("android.widget.EditText").hasDescendant(By.textStartsWith("-----")))
+        onMain { copyText("key", pem, true) }; fun paste() { d.pressKeyCode(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_CTRL_ON); d.pressKeyCode(android.view.KeyEvent.KEYCODE_V, android.view.KeyEvent.META_CTRL_ON) }
+        fun seen() = shell("logcat -d -v raw -s T2SSPY:I").lines().size
+        var from = seen(); paste(); val open = spy("TREE") + spy("EVENTS"); val all = shell("logcat -d -v raw -s T2SSPY:I").lines().drop(from)
+        assertTrue("the spy should see the dialog: $open", all.any { "\u2022\u2022\u2022" in it }); assertTrue("the key is readable", all.none { l -> parts.any { it in l } })
+        // The defaults, while the same dialog is open
+        onMain { app.settings.update { Prefs(terminalTheme = "light") } }; Thread.sleep(1500); from = seen(); paste()
+        val tree = spy("TREE"); assertTrue("tree: $tree", tree.isNotEmpty() && tree.all { it.removePrefix("TREE").isBlank() }); val ev = spy("EVENTS"); assertTrue("events: $ev", ev.isNotEmpty() && ev.none { "\u2022" in it || "BEGIN" in it })
+        assertTrue("the key is readable", shell("logcat -d -v raw -s T2SSPY:I").lines().drop(from).none { l -> parts.any { it in l } })
+        if (Build.VERSION.SDK_INT >= 30) spy("SHOT").let { l -> assertTrue("screenshot: $l", l.isNotEmpty() && l.none { it.startsWith("SHOT lit=") && it != "SHOT lit=0" }) }
+    }
     @Test fun warnsHidesAndTrusts() {
         assertNotNull("no warning", d.wait(Until.findObject(By.text(s(R.string.a11y_found))), 10_000)); assertNotNull(d.findObject(By.text("T2S Spy")))
         d.findObject(By.text(s(R.string.later))).click(); d.openLocalShell()

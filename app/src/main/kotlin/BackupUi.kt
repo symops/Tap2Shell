@@ -18,6 +18,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import com.symo.tap2shell.data.ConfigImport
+import com.symo.tap2shell.transport.SshConfig
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -26,7 +33,7 @@ class Files(private val a: MainActivity) {
     private var waiting: CompletableDeferred<Uri?>? = null
     private val create = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { waiting?.complete(it) }
     private val open = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { waiting?.complete(it) }
-    private suspend fun ask(launch: () -> Unit): Uri? { waiting?.complete(null); return CompletableDeferred<Uri?>().also { waiting = it; launch() }.await() }
+    private suspend fun ask(launch: () -> Unit): Uri? { waiting?.complete(null); hideKeyboard(a.window.decorView); return CompletableDeferred<Uri?>().also { waiting = it; launch() }.await() }
     /** A file that has been read and awaits its password. */
     val opened = MutableStateFlow<ByteArray?>(null)
 
@@ -44,16 +51,44 @@ class Files(private val a: MainActivity) {
     } }
     fun import() = run {
         val u = ask { open.launch(arrayOf("*/*")) } ?: return@run
-        val b = withContext(Dispatchers.IO) { (a.contentResolver.openInputStream(u) ?: throw IOException(u.toString())).use { s ->
-            val o = java.io.ByteArrayOutputStream(); val x = ByteArray(65536); while (o.size() <= Backup.MAX_SIZE) { val n = s.read(x); if (n < 0) break; o.write(x, 0, n) }; o.toByteArray() } }
+        val b = read(u, Backup.MAX_SIZE)
         if (b.size <= Backup.MAX_SIZE && Backup.isBackup(b)) opened.value = b else say(a.getString(R.string.backup_not))
     }
+    /** At most one byte more than [max], which shows that the file is too large. */
+    private suspend fun read(u: Uri, max: Int) = withContext(Dispatchers.IO) { (a.contentResolver.openInputStream(u) ?: throw IOException(u.toString())).use { s ->
+        val o = java.io.ByteArrayOutputStream(); val x = ByteArray(65536); while (o.size() <= max) { val n = s.read(x, 0, minOf(x.size, max + 1 - o.size())); if (n <= 0) break; o.write(x, 0, n) }; o.toByteArray() } }
+
+    /** Hosts from an OpenSSH configuration that await a choice. */
+    val hosts = MutableStateFlow<List<SshConfig.Host>?>(null)
+    fun config() = run {
+        val u = ask { open.launch(arrayOf("*/*")) } ?: return@run; val b = read(u, 1 shl 20)
+        val h = if (b.size > 1 shl 20) emptyList() else withContext(Dispatchers.Default) { SshConfig.parse(String(b)) }
+        if (h.isEmpty()) say(a.getString(R.string.config_empty)) else hosts.value = h
+    }
+    fun font() = run {
+        val u = ask { open.launch(arrayOf("*/*")) } ?: return@run; val b = read(u, Fonts.MAX_SIZE); if (b.size > Fonts.MAX_SIZE) throw IOException(a.getString(R.string.font_bad))
+        withContext(Dispatchers.IO) { Fonts.install(fileName(a, u), b) }
+    }
+}
+
+@Composable fun HostsDialog(a: MainActivity) {
+    val all = a.files.hosts.collectAsStateWithLifecycle().value ?: return; val old by remember { app.dao.connections() }.collectAsStateWithLifecycle(null); val taken = old?.map { it.name }?.toSet() ?: return
+    var chosen by remember(all) { mutableStateOf(all.map { it.alias }.filter { it !in taken }.toSet()) }; var busy by remember(all) { mutableStateOf(false) }; val scope = rememberCoroutineScope()
+    AlertDialog({}, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.import_config)) }, text = { Column {
+        Text(stringResource(R.string.config_hint), style = MaterialTheme.typography.bodySmall)
+        LazyColumn(Modifier.weight(1f, false)) { items(all, { it.alias }) { h -> val there = h.alias in taken
+            Row(Modifier.fillMaxWidth().toggleable(h.alias in chosen, !there && !busy, Role.Checkbox) { chosen = if (it) chosen + h.alias else chosen - h.alias }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(h.alias in chosen, null, enabled = !there); Column(Modifier.padding(start = 12.dp)) { Text(h.alias)
+                    Text(if (there) stringResource(R.string.config_there) else listOfNotNull(h.user?.let { "$it@" }.orEmpty() + h.address + ":" + h.port, h.jumps.takeIf { it.isNotEmpty() }?.joinToString(" → ", "← ") { it.host }).joinToString(" "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } } }
+    } }, dismissButton = { TextButton({ a.files.hosts.value = null }, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { TextButton({ busy = true; scope.launch { try { val n = ConfigImport.save(app.dao, all, chosen); ConnectionsWidget.refresh(app); a.files.hosts.value = null; Toast.makeText(a, a.getString(R.string.config_done, n), Toast.LENGTH_LONG).show() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Toast.makeText(a, e.message ?: e.toString(), Toast.LENGTH_LONG).show() } finally { busy = false } } }, enabled = !busy && chosen.isNotEmpty()) { Text(stringResource(R.string.ok)) } })
 }
 
 @Composable fun BackupSettings(a: MainActivity) {
     var ask by remember { mutableStateOf(false) }
     Header(stringResource(R.string.backup)); Text(stringResource(R.string.backup_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    TextButton({ ask = true }) { Text(stringResource(R.string.export_file)) }; TextButton({ a.files.import() }) { Text(stringResource(R.string.import_file)) }
+    TextButton({ ask = true }) { Text(stringResource(R.string.export_file)) }; TextButton({ a.files.import() }) { Text(stringResource(R.string.import_file)) }; TextButton({ a.files.config() }) { Text(stringResource(R.string.import_config)) }
     if (ask) { var p1 by remember { mutableStateOf("") }; var p2 by remember { mutableStateOf("") }
         AlertDialog({ ask = false }, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.export_file)) }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Field(p1, { p1 = it }, stringResource(R.string.backup_password), secret = true, hint = stringResource(R.string.backup_password_hint)); Field(p2, { p2 = it }, stringResource(R.string.repeat_password), secret = true, error = p2.isNotEmpty() && !p1.startsWith(p2)) } },

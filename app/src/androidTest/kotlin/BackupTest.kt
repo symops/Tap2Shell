@@ -18,7 +18,7 @@ class BackupTest {
 
     private suspend fun fill() {
         val g = dao.save(Group(name = "home")); val s = dao.save(Snippet(name = "tmux", content = "tmux attach || tmux\nls"))
-        val i = dao.save(Identity(name = "root", username = "root", password = Vault.seal("секрет \"1\""), privateKey = Vault.seal(byteArrayOf(0, 1, -1)), passphrase = Vault.seal("фраза"), publicKey = "ssh-ed25519 AAA", fingerprint = "SHA256:x"))
+        val i = dao.save(Identity(name = "root", username = "root", password = Vault.seal("секрет \"1\""), privateKey = Vault.seal(byteArrayOf(0, 1, -1)), passphrase = Vault.seal("фраза"), publicKey = "ssh-ed25519 AAA", fingerprint = "SHA256:x", certificate = "ssh-ed25519-cert-v01@openssh.com AAAC"))
         // The host is saved before its jump host: the order of rows in the database must not matter.
         val inner = dao.save(Connection(name = "inner", host = "10.0.0.2", identityId = i, groupId = g, snippetId = s, useCount = 7, lastUsed = 5)); val jump = dao.save(Connection(name = "gateway", host = "gw", port = 2222, legacyAlgorithms = true, family = IpFamily.V6))
         dao.save(dao.connection(inner)!!.copy(viaId = jump)); dao.save(Connection(type = Protocol.LOCAL, port = 0, name = "here"))
@@ -28,7 +28,7 @@ class BackupTest {
     private suspend fun picture(): String {
         val c = dao.allConnections(); val g = dao.allGroups(); val s = dao.allSnippets(); val i = dao.allIdentities()
         return (c.map { x -> listOf(x.copy(id = 0, identityId = null, groupId = null, viaId = null, snippetId = null), i.find { it.id == x.identityId }?.name, g.find { it.id == x.groupId }?.name, s.find { it.id == x.snippetId }?.content, c.find { it.id == x.viaId }?.name) }.map { "$it" }.sorted() +
-            i.map { "${it.name} ${it.username} ${Vault.openText(it.password)} ${it.privateKey?.let(Vault::open)?.toList()} ${Vault.openText(it.passphrase)} ${it.publicKey} ${it.fingerprint}" }.sorted() +
+            i.map { "${it.name} ${it.username} ${Vault.openText(it.password)} ${it.privateKey?.let(Vault::open)?.toList()} ${Vault.openText(it.passphrase)} ${it.publicKey} ${it.fingerprint} ${it.certificate}" }.sorted() +
             dao.allForwards().map { f -> "${f.copy(id = 0, connectionId = 0)} ${c.find { it.id == f.connectionId }?.name}" }.sorted() + dao.allHosts().map { "$it" }.sorted() + g.map { it.name } + s.map { it.name }).joinToString("\n")
     }
 
@@ -41,6 +41,12 @@ class BackupTest {
         val n = c.apply(Prefs()); assertEquals(21, n.fontSize); assertEquals("ESC CTRL", n.keys); assertFalse(n.reconnect); assertTrue("a backup must not weaken the protection", n.blockScreenshots && n.hideRecents)
         // Loading again creates no duplicates, and neither does replacing
         Backup.restore(dao, c, false); assertEquals(before, picture()); dao.save(Connection(name = "extra", host = "x")); Backup.restore(dao, c, true); assertEquals(before, picture())
+    }
+    /** A key of the phone cannot leave it, but it must survive a restore on the same phone. */
+    @Test fun keyOfThePhoneIsNotLost() = runBlocking {
+        dao.save(Identity(name = "phone", publicKey = "ecdsa-sha2-nistp256 PHONE", phoneKey = "ssh-alias")); val file = Backup.seal(Backup.collect(dao, Prefs()), pass); val c = Backup.open(file, pass)
+        for (replace in listOf(false, true)) { Backup.restore(dao, c, replace); assertEquals("ssh-alias", dao.allIdentities().single { it.name == "phone" }.phoneKey) }
+        app.deleteAll(); Backup.restore(dao, c, false); assertNull(dao.allIdentities().single { it.name == "phone" }.phoneKey)
     }
     @Test fun existingHostKeyIsNotReplaced() = runBlocking {
         val c = Backup.open(Backup.seal(Backup.collect(dao, Prefs()), pass), pass); dao.save(KnownHost("gw", "ssh-ed25519", "BBBB", "SHA256:z")); Backup.restore(dao, c, false); assertEquals("BBBB", dao.host("gw")!!.keyBase64)

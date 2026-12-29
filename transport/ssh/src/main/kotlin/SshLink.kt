@@ -2,6 +2,7 @@ package com.symo.tap2shell.transport.ssh
 
 import com.jcraft.jsch.*
 import com.symo.tap2shell.transport.*
+import com.symo.tap2shell.transport.fido.SkKey
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
@@ -45,10 +46,10 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
             ?: env.prompter.askText(endpoint.host, "Login", false)?.takeIf { it.isNotBlank() }
             ?: throw PermanentError("no username")
         typedUser = user
-        if (c.privateKey != null && jsch.identityNames.isEmpty()) addKey(c)
+        if ((c.privateKey != null || c.signer != null) && jsch.identityNames.isEmpty()) addKey(c)
         jsch.instanceLogger = Steps()
         jsch.hostKeyRepository = Repository()
-        val s = jsch.getSession(user, endpoint.host, endpoint.port)
+        val s = jsch.getSession(user, endpoint.host, endpoint.port); append(s, "PubkeyAcceptedAlgorithms", listOf(SkKey.ED25519, SkKey.ECDSA).joinToString(",") { "$it,${it.replace("@", "-cert-v01@")}" })
         s.setConfig("StrictHostKeyChecking", "yes") // the decision is made in Repository.check()
         s.setConfig("PreferredAuthentications", "publickey,keyboard-interactive,password")
         s.setConfig("MaxAuthTries", "6")
@@ -83,13 +84,28 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
         s.setConfig(key, (now + extra.split(',')).distinct().joinToString(","))
     }
 
+    /** A key outside JSch: in the phone or in a security key. With a certificate, that is shown to the server in place of the public key. */
+    private inner class Outside(private val key: KeySigner, certificate: String?) : Identity {
+        private val shown = certificate?.let(Keys::certificateBlob) ?: (key.algorithm to key.publicKey)
+        override fun setPassphrase(p: ByteArray?) = true
+        override fun getPublicKeyBlob() = shown.second
+        override fun getSignature(data: ByteArray) = key.sign(data, env.prompter)
+        override fun getSignature(data: ByteArray, alg: String?) = key.sign(data, env.prompter)
+        override fun getAlgName() = shown.first
+        override fun getName() = "key"
+        override fun isEncrypted() = false
+        override fun clear() {}
+    }
+
     private fun addKey(c: Credentials) {
+        val outside = c.signer ?: c.privateKey?.let(SkKey::parse)?.signer()
+        if (outside != null) { jsch.addIdentity(Outside(outside, c.certificate), null); return }
         var pass = c.passphrase
         repeat(4) {
             val pair = KeyPair.load(jsch, c.privateKey, null)
             try {
                 if (!pair.isEncrypted || (pass != null && pair.decrypt(pass))) {
-                    jsch.addIdentity("key", c.privateKey, null, pass?.toByteArray())
+                    jsch.addIdentity("key", c.privateKey, c.certificate?.toByteArray(), pass?.toByteArray())
                     return
                 }
             } finally { pair.dispose() }
@@ -101,11 +117,11 @@ class SshLink(private val endpoint: Endpoint, private val env: TransportEnv) : C
     internal fun open(): Session = session?.takeIf { it.isConnected } ?: throw IOException("not connected")
 
     /** [pty] is for programs that check for a terminal (such as mosh-server 1.2). */
-    fun exec(command: String, timeoutMs: Int, pty: PtySize? = null): String {
+    fun exec(command: String, timeoutMs: Int, pty: PtySize? = null, input: ByteArray? = null): String {
         val ch = open().openChannel("exec") as ChannelExec
         val out = ByteArrayOutputStream()
         try {
-            ch.setCommand(command); if (pty != null) { ch.setPty(true); ch.setPtySize(pty.cols, pty.rows, pty.widthPx, pty.heightPx) }; ch.inputStream = null
+            ch.setCommand(command); if (pty != null) { ch.setPty(true); ch.setPtySize(pty.cols, pty.rows, pty.widthPx, pty.heightPx) }; ch.inputStream = input?.inputStream()
             val both = object : OutputStream() {
                 override fun write(b: Int) = synchronized(out) { out.write(b) }
                 override fun write(b: ByteArray, o: Int, l: Int) = synchronized(out) { out.write(b, o, l) }

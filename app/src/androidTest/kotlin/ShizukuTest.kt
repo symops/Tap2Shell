@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 class ShizukuTest {
     private val d = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
     private fun s(id: Int) = app.getString(id)
-    private fun find(by: BySelector, ms: Long = 15_000): UiObject2 = d.wait(Until.findObject(by), ms) ?: throw AssertionError("not on screen: $by")
+    private fun find(by: BySelector, ms: Long = 15_000): UiObject2 = d.findFresh(by, ms)
     private fun screen(l: LiveSession) = onMain { l.terminal.emulator?.screen?.transcriptText.orEmpty() }
     private fun type(l: LiveSession, t: String) = onMain { l.terminal.write(t) }
     private fun privileged() = shell("ps -A -o UID,NAME").lines().filter { "${app.packageName}:shell" in it }

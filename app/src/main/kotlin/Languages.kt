@@ -6,7 +6,10 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
+import com.symo.tap2shell.data.PhoneKeys
 import com.symo.tap2shell.transport.Dialer
+import com.symo.tap2shell.transport.fido.Ctap
+import com.symo.tap2shell.transport.fido.SkKey
 import com.symo.tap2shell.transport.shizuku.ShizukuShell
 import com.symo.tap2shell.transport.ssh.SshLink
 import com.symo.tap2shell.transport.DnsClient
@@ -68,6 +71,13 @@ fun localized(message: String): String = when {
     message.startsWith(SshLink.SFTP_MISSING) -> app.getString(R.string.sftp_missing)
     message.startsWith(SshLink.SFTP_NOT_STARTED) -> app.getString(R.string.sftp_not_started) + message.removePrefix(SshLink.SFTP_NOT_STARTED)
     message.startsWith(SshLink.SFTP_NOISE) -> app.getString(R.string.sftp_noise) + message.removePrefix(SshLink.SFTP_NOISE)
+    message == PhoneKeys.GONE -> app.getString(R.string.key_gone)
+    message == SkKey.LOCKED -> app.getString(R.string.sk_locked)
+    message == Ctap.TIMEOUT -> app.getString(R.string.sk_timeout)
+    message == Ctap.NOT_FIDO -> app.getString(R.string.sk_not_fido)
+    message == Ctap.OTHER_KEY -> app.getString(R.string.sk_other)
+    message == Ctap.PIN_BLOCKED -> app.getString(R.string.sk_pin_blocked)
+    message == Ctap.NO_PIN -> app.getString(R.string.sk_no_pin)
     message == ShizukuShell.NO_ANSWER -> app.getString(R.string.shizuku_silent)
     message == ShizukuShell.NOT_RUNNING || message == ShizukuShell.TOO_OLD -> app.getString(R.string.shizuku_off)
     message == ShizukuShell.DENIED -> app.getString(R.string.shizuku_denied)

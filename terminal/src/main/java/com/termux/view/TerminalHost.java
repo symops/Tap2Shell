@@ -20,13 +20,15 @@ import com.termux.terminal.TerminalRow;
 import com.termux.terminal.WcWidth;
 
 import java.util.Arrays;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Wraps {@link TerminalView} and fixes scrolling without editing the Termux files:
  * <ul>
  * <li>a touch stops the fling;</li>
  * <li>the next fling is not lost while the previous one is still running;</li>
- * <li>new output does not reset the scroll position while the user reads the history;</li>
+ * <li>new output does not reset the scroll position while the user reads the history or selects text in it;</li>
  * <li>the keyboard animation causes one screen resize instead of one per frame.</li>
  * </ul>
  */
@@ -84,14 +86,55 @@ public final class TerminalHost extends FrameLayout {
         TerminalEmulator em = terminal.mEmulator;
         if (em == null) return;
         if (!query.isEmpty()) { shift(em.getScrollCounter()); searchLater(); }
-        if (terminal.isSelectingText() || em.isAutoScrollDisabled()) { terminal.onScreenUpdated(); return; }
         int history = em.getScreen().getActiveTranscriptRows();
+        // Output has pushed the selected text out of the history. TerminalView would also jump to the bottom: only drop the selection.
+        if (terminal.isSelectingText() && !em.isAutoScrollDisabled() && em.getScrollCounter() - terminal.mTopRow > history) terminal.stopTextSelectionMode();
+        if (terminal.isSelectingText() || em.isAutoScrollDisabled()) { terminal.onScreenUpdated(); return; }
         // At the bottom, follow the output; in the history, move with the text so that it stays in place.
         if (terminal.mTopRow != 0) terminal.setTopRow(Math.max(-history, Math.min(0, terminal.mTopRow - em.getScrollCounter())));
         em.clearScrollCounter();
         terminal.invalidate();
         // TerminalView would collect the screen text for services on every chunk of output and slow down scrolling.
         if (speakable && !describeQueued && accessibility != null && accessibility.isEnabled()) { describeQueued = true; postDelayed(describe, DESCRIBE_MS); }
+    }
+
+    // --- Links ---
+    private static final Pattern LINK = Pattern.compile("https?://[^\\s<>\"'`{}|\\\\^\\u2500-\\u259f]+", Pattern.CASE_INSENSITIVE);
+
+    /** The web address under the finger, or null. */
+    public String linkAt(MotionEvent e) { int[] p = terminal.getColumnAndRow(e, true); return linkAt(p[0], p[1]); }
+
+    String linkAt(int column, int row) {
+        TerminalEmulator em = terminal.mEmulator;
+        if (em == null || column < 0 || column >= em.mColumns || row < -em.getScreen().getActiveTranscriptRows() || row >= em.mRows) return null;
+        int first = row, last = row;
+        while (first > -em.getScreen().getActiveTranscriptRows() && row - first < 20 && goesOn(em, first - 1)) first--;
+        while (last < em.mRows - 1 && last - row < 20 && goesOn(em, last)) last++;
+        StringBuilder s = new StringBuilder(); int at = -1;
+        for (int r = first; r <= last; r++) {
+            TerminalRow line = em.getScreen().allocateFullLineIfNecessary(em.getScreen().externalToInternalRow(r));
+            if (r == row) at = s.length() + line.findStartOfColumn(column);
+            s.append(line.mText, 0, line.getSpaceUsed());
+        }
+        Matcher m = LINK.matcher(s);
+        while (m.find()) {
+            int end = m.end();
+            // Punctuation after an address belongs to the sentence; a bracket does if it was opened before the address
+            while (end > m.start()) {
+                char c = s.charAt(end - 1); String u = s.substring(m.start(), end);
+                if (".,;:!?".indexOf(c) >= 0 || (c == ')' && count(u, '(') < count(u, ')')) || (c == ']' && count(u, '[') < count(u, ']'))) end--; else break;
+            }
+            if (at >= m.start() && at < end && end - m.start() > 10) return s.substring(m.start(), end);
+        }
+        return null;
+    }
+    private static int count(String s, char c) { int n = 0; for (int i = 0; i < s.length(); i++) if (s.charAt(i) == c) n++; return n; }
+    /** Whether the line continues in the next row. Full-screen programs such as tmux wrap lines themselves, so there a row filled to the edge counts. */
+    private static boolean goesOn(TerminalEmulator em, int row) {
+        if (em.getScreen().getLineWrap(row)) return true;
+        if (!em.isAlternateBufferActive()) return false;
+        TerminalRow r = em.getScreen().allocateFullLineIfNecessary(em.getScreen().externalToInternalRow(row));
+        return r.getSpaceUsed() > 0 && r.findStartOfColumn(em.mColumns - 1) < r.getSpaceUsed() && r.mText[r.findStartOfColumn(em.mColumns - 1)] != ' ';
     }
 
     // --- Search in the screen and history ---

@@ -36,4 +36,16 @@ class AppLock(private val settings: Settings) {
             override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = ok()
         }).authenticate(info.build())
     }
+
+    /** For a key in the phone: [done] gets the signature allowed by the system, or null after a refusal. */
+    fun confirm(a: FragmentActivity, s: java.security.Signature, done: (java.security.Signature?) -> Unit) {
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle(a.getString(R.string.confirm_key))
+        if (android.os.Build.VERSION.SDK_INT >= 30) info.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+        else info.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText(a.getString(R.string.cancel))
+        BiometricPrompt(a, ContextCompat.getMainExecutor(a), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = done(r.cryptoObject?.signature)
+            override fun onAuthenticationError(code: Int, text: CharSequence) = done(null)
+        }).authenticate(info.build(), BiometricPrompt.CryptoObject(s))
+    }
+    fun strongBiometric(a: FragmentActivity) = BiometricManager.from(a).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 }

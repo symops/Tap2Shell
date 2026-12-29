@@ -20,6 +20,10 @@ class Identity(
     @PrimaryKey(autoGenerate = true) override val id: Long = 0, val name: String, val username: String = "",
     val password: ByteArray? = null, val privateKey: ByteArray? = null, val passphrase: ByteArray? = null,
     val publicKey: String? = null, val fingerprint: String? = null,
+    /** Name of a key that lives in the Android Keystore of this phone, in place of [privateKey]. */
+    val phoneKey: String? = null,
+    /** An OpenSSH certificate for the key: a line of a *-cert.pub file. */
+    val certificate: String? = null,
 ) : Row
 
 @Entity(tableName = "snippets")
@@ -40,6 +44,8 @@ data class Connection(
     val moshCommand: String = "", val backspaceCtrlH: Boolean = false, val agentForwarding: Boolean = false,
     val legacyAlgorithms: Boolean = false, val useCount: Int = 0, val lastUsed: Long = 0,
     @ColumnInfo(defaultValue = "AUTO") val family: IpFamily = IpFamily.AUTO,
+    /** Continue the same shell on the server, in tmux. */
+    @ColumnInfo(defaultValue = "0") val keepSession: Boolean = false,
 ) : Row {
     val title get() = name.ifBlank { host.ifBlank { type.name } }
     /** A local shell has no address, so this field tells whose permissions it uses. */
@@ -103,7 +109,7 @@ interface Dao {
     @Delete suspend fun delete(v: PortForward)
 }
 
-@Database(entities = [Group::class, Identity::class, Snippet::class, Connection::class, PortForward::class, KnownHost::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+@Database(entities = [Group::class, Identity::class, Snippet::class, Connection::class, PortForward::class, KnownHost::class], version = 3, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
 abstract class Db : RoomDatabase() {
     abstract fun dao(): Dao
     companion object { fun open(c: Context, name: String = "tap2shell.db"): Db = Room.databaseBuilder(c, Db::class.java, name).build() }

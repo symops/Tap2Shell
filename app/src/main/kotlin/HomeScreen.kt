@@ -64,7 +64,7 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
 @Composable private fun Connections(act: Actions) {
     val all by remember { app.dao.connections() }.collectAsStateWithLifecycle(null)
     val groups by remember { app.dao.groups() }.collectAsStateWithLifecycle(emptyList())
-    val live by app.sessions.terminals.collectAsStateWithLifecycle()
+    val live by app.sessions.terminals.collectAsStateWithLifecycle(); val fresh by Updates.available.collectAsStateWithLifecycle()
     var q by rememberSaveable { mutableStateOf("") }; var delete by remember { mutableStateOf<Connection?>(null) }; var end by remember { mutableStateOf<LiveSession?>(null) }
     val target = QuickConnect.parse(q); val ctx = LocalContext.current
     fun go() { if (target != null && ('@' in q || '.' in q || ':' in q || all.orEmpty().none { it.title.contains(q, true) })) { act.open(target.connection, target.user); q = "" } }
@@ -73,6 +73,8 @@ private val bottomGap = PaddingValues(bottom = 88.dp)
         item { OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), placeholder = { Text(stringResource(R.string.quick_hint)) }, singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (target != null) IconButton(::go) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.connect)) } },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Go, keyboardType = KeyboardType.Uri), keyboardActions = KeyboardActions(onGo = { go() })) }
+        fresh?.let { v -> item(key = "new") { ListItem({ Text(stringResource(R.string.new_version, v)) }, Modifier.clickable { Updates.open(ctx) }, leadingContent = { Icon(Icons.Default.NewReleases, null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { IconButton({ Updates.dismiss() }) { Icon(Icons.Default.Close, stringResource(R.string.hide)) } }) } }
         if (live.isNotEmpty()) {
             item { Header(stringResource(R.string.active_sessions)) }
             items(live, { "s${it.id}" }) { s ->
@@ -135,7 +137,7 @@ fun describe(f: PortForward) = when (f.mode) {
     val all by remember { app.dao.identities() }.collectAsStateWithLifecycle(null)
     if (all?.isEmpty() == true) Empty(R.string.no_identities)
     LazyColumn(contentPadding = bottomGap) { items(all.orEmpty(), { it.id }) { i ->
-        ListItem({ Text(i.name) }, Modifier.clickable { act.nav.navigate("identity/${i.id}") }, leadingContent = { Icon(if (i.privateKey != null) Icons.Default.Key else Icons.Default.Person, null) },
+        ListItem({ Text(i.name) }, Modifier.clickable { act.nav.navigate("identity/${i.id}") }, leadingContent = { Icon(if (i.phoneKey != null) Icons.Default.PhoneAndroid else if (i.privateKey != null) Icons.Default.Key else Icons.Default.Person, null) },
             supportingContent = { Text(listOfNotNull(i.username.ifBlank { null }, i.publicKey?.substringBefore(' ')).joinToString(" · ")) })
     } }
 }

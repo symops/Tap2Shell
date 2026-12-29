@@ -24,6 +24,8 @@ public final class TerminalSession extends TerminalOutput {
     public interface StateListener {
         void onConnected();
         void onClosed(int exitCode, String error);
+        /** A program sent a message for the user. */
+        default void onNotice(String text) {}
     }
 
     private static final int QUEUE = 256 * 1024;
@@ -42,6 +44,7 @@ public final class TerminalSession extends TerminalOutput {
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> new Thread(r, "terminal-io"));
     private final ByteQueue incoming = new ByteQueue(QUEUE);
     private final byte[] chunk = new byte[CHUNK];
+    private final NoticeParser notices;
     private final byte[] utf8 = new byte[5];
     private final Runnable drain = this::drain;
     private final AtomicBoolean drainQueued = new AtomicBoolean();
@@ -56,6 +59,7 @@ public final class TerminalSession extends TerminalOutput {
         this.transcriptRows = transcriptRows;
         this.client = client;
         this.listener = listener;
+        notices = new NoticeParser(listener::onNotice);
     }
 
     public void updateTerminalSessionClient(TerminalSessionClient c) {
@@ -99,6 +103,7 @@ public final class TerminalSession extends TerminalOutput {
             n = incoming.read(chunk, false);
             if (n <= 0) break;
             emulator.append(chunk, n);
+            notices.feed(chunk, n);
             total += n;
         } while (System.nanoTime() < end);
         if (total == 0) return;

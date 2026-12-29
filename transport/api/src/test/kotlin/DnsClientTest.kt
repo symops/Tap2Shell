@@ -20,7 +20,7 @@ class DnsClientTest {
         o.writeByte(q[0].toInt() xor id); o.writeByte(q[1].toInt()); o.writeByte(if (tc) 0x83 else 0x81); o.writeByte(0x80 or code); o.writeShort(1); o.writeShort(rr.size); o.writeInt(0); o.write(q, 12, q.size - 12)
         rr.forEach { if (it.owner == "") o.writeShort(0xC00C) else o.write(name(it.owner)); o.writeShort(it.type); o.writeShort(1); o.writeInt(60); o.writeShort(it.data.size); o.write(it.data) } }.toByteArray()
     private inner class Server(val tcp: ((ByteArray) -> ByteArray)? = null, val f: (ByteArray) -> List<ByteArray>) : Closeable {
-        val t = ServerSocket(0, 5, lo); val u = DatagramSocket(t.localPort, lo); @Volatile var asked = 0; val at = InetSocketAddress(lo, t.localPort)
+        /* the number must be free for both protocols */ private val both = generateSequence { val t = ServerSocket(0, 5, lo); try { t to DatagramSocket(t.localPort, lo) } catch (e: java.net.BindException) { t.close(); null to null } }.first { it.first != null }; val t = both.first!!; val u = both.second!!; @Volatile var asked = 0; val at = InetSocketAddress(lo, t.localPort)
         init {
             thread(isDaemon = true) { runCatching { while (true) { val p = DatagramPacket(ByteArray(1500), 1500); u.receive(p); asked++; f(p.data.copyOf(p.length)).forEach { u.send(DatagramPacket(it, it.size, p.socketAddress)) } } } }
             thread(isDaemon = true) { runCatching { while (true) t.accept().use { s -> val i = DataInputStream(s.getInputStream()); val q = ByteArray(i.readUnsignedShort()).also(i::readFully); val r = tcp!!(q); DataOutputStream(s.getOutputStream()).run { writeShort(r.size); write(r); flush() } } } }

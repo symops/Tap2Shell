@@ -5,17 +5,24 @@ Author: Symo.
 
 ## Features
 
-- Protocols: SSH (password, RSA and ED25519 keys, jump hosts), Mosh, Telnet, local shell.
+- Protocols: SSH (password, RSA and ED25519 keys, OpenSSH certificates, jump hosts), Mosh, Telnet, local shell.
 - IPv6 and IPv4: IPv6 is tried first, with a quick fallback to the other addresses of the host. A connection can be limited to one of them.
 - Custom DNS servers (plain DNS, unencrypted), if the system ones are not suitable.
 - Port forwarding: local, remote, SOCKS. File transfer over SCP and SFTP. Files and copied pictures can be attached right in the terminal: the app uploads them and types the path, which suits programs such as Claude Code. SCP also works on servers without the SFTP program.
 - Local shell with the permissions of the app or, through [Shizuku](https://shizuku.rikka.app/), with those of `adb shell`.
 - Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
-- SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell: use Mosh or `tmux` to keep programs running.
+- SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell. To keep programs running, use Mosh or turn on "Keep the session on the server" for the connection: the app then runs the shell in `tmux` (1.6 or later, must be installed on the server) and returns to it after a drop, a network change or a restart of the app. The tmux status line is hidden in these sessions; `tmux set status on` brings it back.
 - Connection log: addresses, server version, host key, algorithms, login methods and errors, without passwords and keys. Open it from the ⋮ menu of a connection or of the terminal.
+- Notifications when a program in a background session rings the bell or sends a message (OSC 9, OSC 777), and, on request, when it finishes or waits for an answer. They do not show the text or the host on the lock screen.
+- Web links in the terminal: tap one to see the whole address, then open or copy it.
 - Search in the terminal history.
+- 14 colour schemes and your own monospaced font from a TTF or OTF file.
+- On tablets and unfolded phones the list of connections stays next to the open session.
+- Import of hosts from `~/.ssh/config`: addresses, users, ports, jump hosts and port forwards. `Match` and `Include` are skipped.
 - Customizable key panel: choose the keys and their order, add your own characters and commands.
 - Export and import through a password-encrypted file.
+- Keys that cannot be copied: in the Android Keystore of the phone (ECDSA P-256, in the security chip if there is one), with a fingerprint or the screen lock for each login if you wish, or on a FIDO2 security key over USB or NFC (`sk-ssh-ed25519`, `sk-ecdsa`; the server needs OpenSSH 8.2 or later). Such a key is not in a backup, so keep another way to log in.
+- A message about new versions (off by default): once a day the app asks github.com for the number of the latest release.
 - Secrets are encrypted with a key from the Android Keystore. The app can be locked with a PIN or the device lock.
 - Screenshots and screen recording are blocked (on by default).
 - The preview in the list of recent apps is hidden (on by default), even if screenshots are allowed.
@@ -53,8 +60,9 @@ Android 8.0 and later. Legacy SSH algorithms are off by default and are enabled 
 |---|---|
 | `app` | user interface, sessions, protection |
 | `data` | database, encryption, settings |
-| `terminal` | terminal; `vendor/termux` holds unmodified Termux sources |
+| `terminal` | terminal; `vendor/termux` holds Termux sources, unmodified except for one line (see `update-termux.sh`) |
 | `transport/api` | common protocol interface |
+| `transport/fido` | FIDO2 security keys: CTAP2 over USB HID and NFC |
 | `transport/{ssh,telnet,mosh,local,pty}` | one module per protocol, plus the shared PTY |
 | `native` | builds OpenSSL, protobuf, ncurses and Mosh |
 | `testbed` | test servers and test runners |

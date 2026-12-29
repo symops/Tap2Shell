@@ -39,4 +39,9 @@ class ConnectionLogs {
         else SelectionContainer { Text(lines.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
     }
 }
-fun copyText(label: String, text: String) { app.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText(label, text)) }
+/** With [sensitive] Android 13 and later does not show the text in the preview after copying. */
+fun copyText(label: String, text: String, sensitive: Boolean = false) {
+    val c = android.content.ClipData.newPlainText(label, text)
+    if (sensitive) c.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    app.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(c)
+}

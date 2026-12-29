@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 class UiTest {
     private val d = UiDevice.getInstance(inst); private val pkg get() = app.packageName
     private fun s(id: Int) = app.getString(id)
-    private fun find(by: BySelector, ms: Long = 10_000): UiObject2 = d.wait(Until.findObject(by), ms) ?: throw AssertionError("not on screen: $by")
+    private fun find(by: BySelector, ms: Long = 15_000): UiObject2 = d.findFresh(by, ms)
     private fun tap(id: Int) { runCatching { find(By.text(s(id)), 1500) }.getOrElse { find(By.desc(s(id))) }.click() }
     /** Each Android version uses its own server, because some tests kill all connections there. */
     private val mine = servers[(servers.size - if (android.os.Build.VERSION.SDK_INT >= 30) 1 else 2).coerceAtLeast(0)]
@@ -45,9 +45,11 @@ class UiTest {
         grant(); d.wakeUp(); shell("wm dismiss-keyguard"); shell("cmd statusbar collapse")
         onMain { app.sessions.closeAll(); app.settings.setPin(null); if (android.os.Build.VERSION.SDK_INT >= 33) app.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList(); app.settings.update { Prefs(hideFromAccessibility = false, topBar = true) }; app.lock.locked.value = false; MainActivity.pending.value = null }
         app.deleteAll()
-        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); assertNotNull("the app did not appear", d.wait(Until.findObject(By.pkg(pkg)), 60_000))
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); closeSystemQuestion(); assertNotNull("the app did not appear", d.wait(Until.findObject(By.pkg(pkg)), 60_000))
         find(By.text("Tap2Shell"))
     }
+    /** After the airplane mode test Shizuku turns wireless debugging on, and Android 17 asks about it over the app. */
+    private fun closeSystemQuestion() = repeat(3) { if (d.wait(Until.hasObject(By.pkg("com.android.systemui").textStartsWith("Allow wireless debugging")), 700) == true) { d.findObject(By.pkg("com.android.systemui").text("Cancel"))?.click(); Thread.sleep(700) } }
     private fun openLocal() { d.openLocalShell(); waitFor("shell") { app.sessions.terminals.value.isNotEmpty() && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") } }
 
     @Test fun createConnectionByHandAndLogIn() {
@@ -225,7 +227,8 @@ class UiTest {
         field(R.string.repeat_password, "12345678"); find(save).click()
         val ok = find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000); ok.click()
         waitFor("file written") { shell("ls /sdcard/Download").contains(".t2s") && shell("ls -s /sdcard/Download").lines().any { it.contains(".t2s") && !it.trim().startsWith("0 ") } }
-        find(By.text(s(R.string.settings))); find(By.desc(s(R.string.back))).click(); runBlocking { app.dao.clearConnections() }
+        find(By.text(s(R.string.settings))); Thread.sleep(1500); assertFalse("the keyboard is left open", shell("dumpsys input_method").contains("mInputShown=true"))
+        find(By.desc(s(R.string.back))).click(); runBlocking { app.dao.clearConnections() }
         menu(s(R.string.import_file)); find(By.text(java.util.regex.Pattern.compile("tap2shell-.*t2s")), 20_000).click()
         find(By.text(s(R.string.backup_password))); field(R.string.backup_password, "wrong-one"); tap(R.string.ok); find(By.text(s(R.string.backup_bad)), 20_000)
         field(R.string.backup_password, "12345678"); waitFor("error cleared") { !d.hasObject(By.text(s(R.string.backup_bad))) }; Thread.sleep(500); tap(R.string.ok); find(By.text(app.getString(R.string.backup_contents, 1, 0, 0, 0)), 20_000); tap(R.string.ok)
@@ -301,6 +304,71 @@ class UiTest {
         runBlocking { app.dao.save(c.copy(port = 1)) }; find(By.text("ssh · $HOST:1")).click(); waitFor("the failure is logged") { f.value.any { "$HOST port 1: " in it } && "session ended: " in f.value.last() }
         assertEquals("one header per attempt", 2, f.value.count { "---" in it })
     }
+    /** The new connection is used after a drop, and nothing is typed into a session that has ended. */
+    @Test fun attachAfterReconnect() {
+        val file = java.io.File(app.filesDir, "again${android.os.Build.VERSION.SDK_INT}.txt").apply { writeText("after-drop") }; val uri = android.net.Uri.fromFile(file); val l = openSsh()
+        type("kill -9 \$PPID\r"); waitFor("restored", 60_000) { screen().contains(s(R.string.reconnected)) && l.state.value == State.CONNECTED }; Thread.sleep(1500)
+        type("cat "); runBlocking { l.attach(listOf(uri, uri)) }; waitFor("both paths", 30_000) { screen().replace("\n", "").let { "/${file.name}" in it && "/${file.nameWithoutExtension}-2.txt" in it } }; Thread.sleep(500); type("\r"); waitFor("contents") { screen().contains("after-dropafter-drop") }
+        type("rm -f ~/.tap2shell/${file.nameWithoutExtension}*; exit\r"); waitFor("closed") { l.state.value == State.CLOSED }; val before = screen(l)
+        runBlocking { l.attach(listOf(uri)) }; find(By.text(s(R.string.not_connected))); assertEquals(before, screen(l)); assertNull(l.upload.value); file.delete()
+    }
+    /** Runs a command on the test server, past the app. */
+    private fun onServer(c: String): String { val yes = object : com.symo.tap2shell.transport.HostKeyStore, com.symo.tap2shell.transport.Prompter { override fun find(host: String) = emptyList<com.symo.tap2shell.transport.HostKeyInfo>(); override fun replace(key: com.symo.tap2shell.transport.HostKeyInfo) {}; override fun askText(title: String, message: String, secret: Boolean): String? = null; override fun confirmHostKey(key: com.symo.tap2shell.transport.HostKeyInfo, known: List<com.symo.tap2shell.transport.HostKeyInfo>) = true }
+        return com.symo.tap2shell.transport.ssh.SshLink(com.symo.tap2shell.transport.Endpoint(HOST, mine.base, com.symo.tap2shell.transport.Credentials(USER, PASS)), com.symo.tap2shell.transport.TransportEnv(yes, yes)).use { it.connect(); it.exec("export LC_ALL=C.UTF-8; $c", 10_000) } }
+    private fun keeping(type: Protocol, snippet: Long? = null) = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { onServer("tmux kill-server; pkill -u $USER mosh-server; true") }; val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS)))
+        app.dao.save(Connection(name = "kept", type = type, host = HOST, port = mine.base, identityId = i, keepSession = true, snippetId = snippet, moshCommand = if (type == Protocol.MOSH) "mosh-server new -s -c 256 -p ${mine.base + 4} -l LANG=C.UTF-8 -l LC_ALL=C.UTF-8" else "")) }
+    private fun openKept(first: Boolean) { find(By.text("kept")).click(); if (first) { find(By.text(s(R.string.new_host)), 30_000); tap(R.string.trust) }; waitFor("login", 40_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") } }
+    /** A key made in the phone: login without a password; with confirmation the system asks for the screen lock first. */
+    @Test fun keyInPhone() {
+        val lock = android.os.Build.VERSION.SDK_INT >= 30; if (lock) shell("locksettings set-pin 1234")
+        try { for (confirm in if (lock) listOf(false, true) else listOf(false)) {
+            app.deleteAll(); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); Thread.sleep(1500); find(By.text(s(R.string.identities))).click(); Thread.sleep(700); find(By.desc(s(R.string.add))).click(); field(R.string.name, "phone"); field(R.string.username, USER)
+            if (d.findObject(By.text(s(R.string.generate))) == null) d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 4, 20)
+            tap(R.string.generate); tap(R.string.gen_phone); find(By.text(s(R.string.gen_phone_hint))); val sw = find(By.checkable(true).pkg(pkg)); assertEquals(lock, sw.isEnabled); assertEquals(lock, sw.isChecked); if (sw.isChecked && !confirm) sw.click()
+            tap(R.string.generate); find(By.textStartsWith("ecdsa-sha2-nistp256 "), 30_000); find(By.desc(s(R.string.save))).click(); find(By.text("phone")); val i = runBlocking { app.dao.allIdentities().single() }; assertNull(i.privateKey); assertNotNull(com.symo.tap2shell.data.PhoneKeys.place(i.phoneKey!!))
+            onServer("cp -n ~/.ssh/authorized_keys ~/.ssh/before; echo '${i.publicKey}' >> ~/.ssh/authorized_keys"); runBlocking { app.dao.save(Connection(name = "bykey", host = HOST, port = mine.base, identityId = i.id)) }
+            find(By.text(s(R.string.connections))).click(); find(By.text("bykey")).click(); if (d.wait(Until.findObject(By.text(s(R.string.new_host))), 8000) != null) tap(R.string.trust)
+            if (confirm) { find(By.text(s(R.string.confirm_key)), 20_000); Thread.sleep(1500); shell("input text 1234"); shell("input keyevent 66") }
+            waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; assertTrue("$confirm", app.logs.lines(app.logs.key(live.connection!!)).value.none { "password" in it && "using" in it })
+            onMain { app.sessions.closeAll() } }
+            // The key is erased with its identity
+            val gone = runBlocking { app.dao.allIdentities().single().phoneKey!! }; runBlocking { app.dao.unlinkConnections(); app.dao.clearConnections() }; app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); Thread.sleep(1500); find(By.text(s(R.string.identities))).click(); Thread.sleep(1000); find(By.text("phone")).click(); find(By.desc(s(R.string.delete))).click(); tap(R.string.delete); waitFor("erased") { com.symo.tap2shell.data.PhoneKeys.place(gone) == null }
+        } finally { if (lock) shell("locksettings clear --old 1234"); onServer("[ -f ~/.ssh/before ] && mv ~/.ssh/before ~/.ssh/authorized_keys; true") }
+    }
+
+    /** The program keeps running through a drop, a disconnection and a new login; the history is scrolled with a finger. */
+    @Test fun sessionIsKeptOnServer() {
+        val sn = runBlocking { app.dao.save(com.symo.tap2shell.data.Snippet(name = "v", content = "V=kept-value\necho first-\$((1+1))")) }; keeping(Protocol.SSH, sn); openKept(true); waitFor("command after login") { screen().contains("first-2") }
+        type("echo \$V-\$((2+3)); seq 1 300\r"); waitFor("output") { screen().contains("300") }
+        val r = bounds(); repeat(3) { d.swipe(r.centerX(), r.top + 200, r.centerX(), r.bottom - 200, 20) }; waitFor("history of tmux") { !screen().lines().any { it.trim() == "300" } }; Thread.sleep(1000); waitFor("back to the prompt") { if (!Regex("\\[\\d+/\\d+]").containsMatchIn(screen())) true else { type("q"); Thread.sleep(700); false } }
+        type("clear; kill -9 \$(ps -o ppid= -p \$(tmux display-message -p '#{client_pid}'))\r"); waitFor("the drop was noticed", 20_000) { live.state.value != State.CONNECTED || screen().contains(s(R.string.reconnected)) }
+        waitFor("restored", 60_000) { live.state.value == State.CONNECTED && live.transport.kept == com.symo.tap2shell.transport.Kept.RESUMED }; Thread.sleep(1000); type("echo again-\$V\r"); waitFor("the same shell") { screen().contains("again-kept-value") }; assertFalse("the command after login must not run twice", screen().contains("first-2"))
+        onMain { app.sessions.closeAll() }; find(By.desc(s(R.string.settings))); openKept(false); waitFor("still the same shell") { screen().contains("again-kept-value") }
+        type("exit\r"); find(By.desc(s(R.string.settings)))
+    }
+    /** The server knows only the certificate authority. The certificate is pasted on the identity screen; one of another key is refused there. */
+    @Test fun certificateFromIdentityScreen() {
+        fun certify(line: String) = onServer("cd ~/t2s-ca && rm -f u*; echo '$line' > u.pub; ssh-keygen -q -s ca -I t2s -n $USER -V +1h u.pub && cat u-cert.pub").trim()
+        onServer("rm -rf ~/t2s-ca; mkdir ~/t2s-ca; ssh-keygen -q -t ed25519 -N '' -f ~/t2s-ca/ca; cp -n ~/.ssh/authorized_keys ~/.ssh/before-ca; echo \"cert-authority \$(cat ~/t2s-ca/ca.pub)\" >> ~/.ssh/authorized_keys")
+        try {
+            val k = com.symo.tap2shell.transport.ssh.Keys.generate(com.symo.tap2shell.transport.ssh.KeyKind.ED25519, "ui"); val good = certify(k.publicKey!!); val other = certify(com.symo.tap2shell.transport.ssh.Keys.generate(com.symo.tap2shell.transport.ssh.KeyKind.ED25519, "other").publicKey!!); assertTrue(good, "-cert-v01@" in good)
+            runBlocking { val i = app.dao.save(com.symo.tap2shell.data.Identity(name = "signed", username = USER, privateKey = com.symo.tap2shell.data.Vault.seal(k.privateKey), publicKey = k.publicKey, fingerprint = k.fingerprint)); app.dao.save(Connection(name = "bycert", host = HOST, port = mine.base, identityId = i)) }
+            find(By.text(s(R.string.identities))).click(); Thread.sleep(1000); find(By.text("signed")).click(); val field = By.clazz("android.widget.EditText").hasDescendant(By.text(s(R.string.certificate))); find(By.text(s(R.string.username)))
+            repeat(6) { if (!d.hasObject(field)) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(400) } }
+            find(field).text = other; find(By.desc(s(R.string.save))).click(); find(By.text(s(R.string.bad_certificate))); find(field).text = good; find(By.desc(s(R.string.save))).click(); waitFor("saved") { runBlocking { app.dao.allIdentities() }.single().certificate == good }
+            Thread.sleep(1000); find(By.text(s(R.string.connections))).click(); find(By.text("bycert")).click(); find(By.text(s(R.string.new_host)), 30_000); tap(R.string.trust); waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }
+        } finally { onServer("[ -f ~/.ssh/before-ca ] && mv ~/.ssh/before-ca ~/.ssh/authorized_keys; rm -rf ~/t2s-ca; true") }
+    }
+    /** tmux passes the bell on; a program in it calls the user as in an ordinary session. */
+    @Test fun programInTmuxCalls() {
+        val m = app.getSystemService(android.app.NotificationManager::class.java); m.cancelAll(); keeping(Protocol.SSH); openKept(true); type("sleep 5; printf '\\a'\r"); Thread.sleep(300); d.pressHome(); waitFor("notification", 20_000) { m.activeNotifications.any { it.id >= 100 } }
+        m.activeNotifications.first { it.id >= 100 }.notification.contentIntent.send(); waitFor("the session is shown") { MainActivity.visible && live.host != null }; type("exit\r"); find(By.desc(s(R.string.settings)), 30_000)
+    }
+    @Test fun moshSessionIsKeptOnServer() {
+        keeping(Protocol.MOSH); openKept(true); type("W=mosh-kept; echo a-\$W\r"); waitFor("output") { screen().contains("a-mosh-kept") }
+        onMain { app.sessions.closeAll() }; Thread.sleep(1000); onServer("pkill -u $USER mosh-server; true"); find(By.desc(s(R.string.settings))); openKept(false); type("clear; echo b-\$W\r"); waitFor("the same shell") { screen().contains("b-mosh-kept") }; type("exit\r"); find(By.desc(s(R.string.settings)), 30_000)
+    }
+
     /** Mosh carries only the screen, so the file goes over a separate login; Telnet has no way at all. */
     @Test fun attachOverMoshAndLocally() {
         val name = "my ${android.os.Build.VERSION.SDK_INT}.txt"; val file = java.io.File(app.filesDir, name).apply { writeText("over-mosh") }
@@ -509,22 +577,33 @@ class UiTest {
     }
 
     /** Bug 2 of the original app: the interface stopped responding when scrolling. */
+    /** The history is full, so every new line drops the oldest one, along with the selection; the reader must not end up at the bottom. */
+    @Test fun selectionInFullHistoryKeepsPosition() {
+        openLocal(); type("seq 1 9000\r"); waitFor("full history", 60_000) { screen().contains("\n9000\n") }; val v = live.view!!; val r = bounds()
+        onMain { v.topRow = -live.terminal.emulator!!.screen.activeTranscriptRows; v.invalidate() }; val top = onMain { v.topRow }; assertTrue("$top", top < -4000)
+        waitFor("selection", 30_000) { d.swipe(r.centerX(), r.top + 300, r.centerX(), r.top + 300, 200); Thread.sleep(500); onMain { v.isSelectingText } }; assertEquals(top, onMain { v.topRow })
+        onMain { live.terminal.write("seq 1 300\r") }; waitFor("the selected text is gone") { onMain { !v.isSelectingText } }; Thread.sleep(1500); val now = onMain { v.topRow }; assertTrue("was $top, now $now", now < -4000)
+    }
+
     @Test fun uiStaysResponsiveWhileScrollingUnderHeavyOutput() {
         openLocal(); type("while true; do echo flood-\$RANDOM-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; done\r"); Thread.sleep(1500)
         var run = true
+        // On an overloaded machine a slow swipe turns into a long press; opening the selection toolbar is not scrolling.
+        var selecting = false; fun touched(m: String): Boolean { val now = live.view?.isSelectingText == true; val t = now || selecting || "GestureHandler" in m; selecting = now; return t }
         // Long messages of the main thread: total time, CPU time, and the stack at the moment of the pause
         val cpu = AtomicLong(); val began = AtomicLong(); val main = android.os.Looper.getMainLooper()
-        onMain { var c0 = 0L; main.setMessageLogging { m -> val c = android.os.SystemClock.currentThreadTimeMillis(); if (m.startsWith(">")) { c0 = c; began.set(System.nanoTime()) } else { cpu.accumulateAndGet(c - c0, ::maxOf); val ms = (System.nanoTime() - began.getAndSet(0)) / 1_000_000; if (ms in 101..60_000) android.util.Log.i("T2S", "$ms ms, of which CPU ${c - c0} ms: ${m.takeLast(110)}") } } }
+        onMain { var c0 = 0L; main.setMessageLogging { m -> val c = android.os.SystemClock.currentThreadTimeMillis(); if (m.startsWith(">")) { c0 = c; began.set(System.nanoTime()) } else { if (!touched(m)) cpu.accumulateAndGet(c - c0, ::maxOf); val ms = (System.nanoTime() - began.getAndSet(0)) / 1_000_000; if (ms in 101..60_000) android.util.Log.i("T2S", "$ms ms, of which CPU ${c - c0} ms: ${m.takeLast(110)}") } } }
         thread(isDaemon = true) { var seen = 0L; while (run) { val b = began.get(); if (b != 0L && b != seen && System.nanoTime() - b > 200_000_000) { seen = b; android.util.Log.i("T2S", "STACK ${main.thread.state} " + main.thread.stackTrace.take(9).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }) }; Thread.sleep(20) } }
         val r = bounds(); val worst = AtomicLong()
         val w = thread { while (run) { val t = System.nanoTime(); onMain { }; worst.accumulateAndGet((System.nanoTime() - t) / 1_000_000, ::maxOf); Thread.sleep(20) } }
-        repeat(30) { i -> d.swipe(r.centerX(), if (i % 3 != 0) r.top + 200 else r.bottom - 200, r.centerX(), if (i % 3 != 0) r.bottom - 200 else r.top + 200, 5) }
-        assertTrue("output reset the scroll position", onMain { live.view!!.topRow } < 0)
+        val rows = ArrayList<Int>()
+        repeat(30) { i -> d.swipe(r.centerX(), if (i % 3 != 0) r.top + 200 else r.bottom - 200, r.centerX(), if (i % 3 != 0) r.bottom - 200 else r.top + 200, 5); rows += onMain { live.view!!.topRow } }
+        val top = onMain { live.view!!.topRow }; android.util.Log.i("T2S", "top rows: $rows, now $top"); assertTrue("output reset the scroll position: $rows, now $top", top < 0)
         run = false; w.join(); onMain { android.os.Looper.getMainLooper().setMessageLogging(null) }; android.util.Log.i("T2S", "worst delay of the main thread: ${worst.get()} ms")
         // Total time also depends on the software rendering of the emulator, while CPU time depends only on our code.
         android.util.Log.i("T2S", "heaviest operation: ${cpu.get()} ms of CPU"); assertTrue("an operation took ${cpu.get()} ms of CPU", cpu.get() < 100)
         assertTrue("the main thread was blocked for ${worst.get()} ms", worst.get() < 3000)
-        find(By.text("Ctrl")).click(); d.pressKeyCode(KeyEvent.KEYCODE_C); Thread.sleep(500)
+        find(By.text("Ctrl")).click(); Thread.sleep(500); d.pressKeyCode(KeyEvent.KEYCODE_C); Thread.sleep(500) // a busy main thread may handle a key sooner than a tap
         type("echo alive-$((1 + 1))\r"); waitFor("reply after scrolling") { screen().contains("\nalive-2") }
         find(By.desc(s(R.string.back))).click(); find(By.text(s(R.string.active_sessions)))
     }

@@ -36,6 +36,13 @@ fun waitFor(what: String, ms: Long = 15_000, f: () -> Boolean) {
 }
 fun <T> onMain(f: () -> T): T { val r = CompletableFuture<T>(); Handler(Looper.getMainLooper()).post { try { r.complete(f()) } catch (e: Throwable) { r.completeExceptionally(e) } }; return r.get(20, TimeUnit.SECONDS) }
 
+/** Old Android sometimes keeps showing tests an outdated screen. Setting the service info drops that cache. */
+fun androidx.test.uiautomator.UiDevice.findFresh(by: androidx.test.uiautomator.BySelector, ms: Long): androidx.test.uiautomator.UiObject2 {
+    val u = androidx.test.uiautomator.Until.findObject(by); wait(u, ms / 2)?.let { return it }
+    android.util.Log.i("T2S", "refreshing the screen for $by"); runCatching { ui.serviceInfo = ui.serviceInfo }
+    return wait(u, ms - ms / 2) ?: throw AssertionError("not on screen: $by")
+}
+
 class Answers(private val password: String? = PASS) : Prompter, HostKeyStore {
     val asked = ArrayList<String>(); private val keys = HashMap<String, HostKeyInfo>()
     override fun askText(title: String, message: String, secret: Boolean): String? { synchronized(asked) { asked += message }; return password }
@@ -91,7 +98,9 @@ fun androidx.test.uiautomator.UiDevice.openLocalShell() {
     kotlinx.coroutines.runBlocking { if (app.dao.allConnections().none { it.type == Protocol.LOCAL }) app.dao.save(com.symo.tap2shell.data.Connection(name = name, type = Protocol.LOCAL, port = 0)) }
     // Its row has two such texts and comes after the active sessions
     waitFor("the local shell in the list") { findObjects(text).size >= app.sessions.terminals.value.count { it.title == name } + 2 }
-    findObjects(text).last().click()
+    // The list may move under the finger when an active session disappears, so check that the tap has worked
+    val before = app.sessions.terminals.value.size
+    repeat(3) { findObjects(text).lastOrNull()?.click(); val end = System.currentTimeMillis() + 5000; while (System.currentTimeMillis() < end) { if (app.sessions.terminals.value.size != before || app.sessions.terminals.value.any { it.state.value != State.CLOSED && it.title == name }) return; Thread.sleep(100) } }
 }
 
 /** On failure, saves a screenshot and the view hierarchy to /sdcard/Android/data/<package>/files. */

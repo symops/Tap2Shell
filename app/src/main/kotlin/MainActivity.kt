@@ -34,12 +34,16 @@ import com.symo.tap2shell.data.Connection
 import com.symo.tap2shell.transport.Protocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     companion object {
         /** Id of the connection that the widget or a shortcut asks to open. */
         val pending = MutableStateFlow<Long?>(null)
+        /** Id of the live session that a notification asks to show. */
+        val session = MutableStateFlow<Long?>(null)
         @Volatile var visible = false
         const val DISCONNECT_ALL = "com.symo.tap2shell.DISCONNECT_ALL"
     }
@@ -64,6 +68,7 @@ class MainActivity : FragmentActivity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     private fun handle(i: Intent) {
+        if (i.hasExtra(Notices.SESSION)) { session.value = i.getLongExtra(Notices.SESSION, 0); i.removeExtra(Notices.SESSION) }
         if (i.action == Intent.ACTION_VIEW) quick.value = i.dataString?.let(QuickConnect::parse)
         // Reopening from Recents repeats the last intent, but not the wish to disconnect
         if (i.action == DISCONNECT_ALL && i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) disconnectAll.value = app.sessions.activeCount > 0
@@ -71,7 +76,7 @@ class MainActivity : FragmentActivity() {
     private var away = false
     override fun onResume() { super.onResume(); away = false; ScreenGuard.apply(this, app.settings.prefs.value, away) }
     override fun onPause() { away = true; ScreenGuard.apply(this, app.settings.prefs.value, away); super.onPause() }
-    override fun onStart() { super.onStart(); visible = true; app.lock.onShown() }
+    override fun onStart() { super.onStart(); visible = true; app.lock.onShown(); app.sessions.terminals.value.filter { it.view != null }.forEach(Notices::clear) }
     override fun onStop() { super.onStop(); visible = false; if (!isChangingConfigurations) app.lock.onHidden() }
 
     /** Android 17 requires a permission for the local network; without it, hosts on the internet still work. */
@@ -89,19 +94,19 @@ class MainActivity : FragmentActivity() {
 }
 
 /** Actions shared by the screens. */
-class Actions(private val a: MainActivity, val nav: NavHostController, private val snack: SnackbarHostState) {
-    fun toast(m: String) { a.lifecycleScope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m, withDismissAction = true) } }
+class Actions(val activity: MainActivity, val nav: NavHostController, private val snack: SnackbarHostState) {
+    fun toast(m: String) { activity.lifecycleScope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m, withDismissAction = true) } }
     fun run(f: suspend () -> Unit) {
-        a.lifecycleScope.launch { try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { toast(localized(e.message ?: e.toString())) } }
+        activity.lifecycleScope.launch { try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { toast(localized(e.message ?: e.toString())) } }
     }
     fun open(c: Connection, user: String? = null) = run {
-        a.ensurePermissions(c.type != Protocol.LOCAL)
+        activity.ensurePermissions(c.type != Protocol.LOCAL)
         show(app.sessions.open(c, user))
     }
     fun show(s: LiveSession) { nav.navigate("term/${s.id}") { popUpTo("home"); launchSingleTop = true } }
     fun log(c: Connection) = nav.navigate("log/" + Uri.encode(app.logs.key(c)))
-    fun forward(f: com.symo.tap2shell.data.PortForward) = run { a.ensurePermissions(true); app.sessions.startForward(f) }
-    fun files(c: Connection, scp: Boolean) = run { a.ensurePermissions(true); nav.navigate("files/${c.id}/$scp") }
+    fun forward(f: com.symo.tap2shell.data.PortForward) = run { activity.ensurePermissions(true); app.sessions.startForward(f) }
+    fun files(c: Connection, scp: Boolean) = run { activity.ensurePermissions(true); nav.navigate("files/${c.id}/$scp") }
 }
 
 @Composable fun Root(a: MainActivity) {
@@ -116,19 +121,33 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
         dark -> darkColorScheme(); else -> lightColorScheme()
     }) {
         val locked by app.lock.locked.collectAsStateWithLifecycle()
-        Surface(Modifier.fillMaxSize()) { if (locked) LockScreen(a) else Main(a) }
+        Private { Surface(Modifier.fillMaxSize()) { if (locked) LockScreen(a) else Main(a) } }
     } }
 }
+
+/** Asks the keyboard not to learn from any text field inside, dialogs included. Compose has no option for this flag. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable private fun Private(content: @Composable () -> Unit) = androidx.compose.ui.platform.InterceptPlatformTextInput({ request, next ->
+    next.startInputMethod { info -> request.createInputConnection(info).also { info.imeOptions = info.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING } }
+}, content)
 
 @Composable private fun Main(a: MainActivity) {
     val nav = rememberNavController(); val snack = remember { SnackbarHostState() }
     val act = remember { Actions(a, nav, snack) }
+    // Old Android may keep the keyboard of the previous screen open although nothing there can be typed into any more
+    DisposableEffect(nav) { var first = true; val l = androidx.navigation.NavController.OnDestinationChangedListener { _, _, _ -> if (first) first = false else hideKeyboard(a.window.decorView) }; nav.addOnDestinationChangedListener(l); onDispose { nav.removeOnDestinationChangedListener(l) } }
     LaunchedEffect(Unit) { app.sessions.errors.collect { act.toast(it) } }
     val pending by MainActivity.pending.collectAsStateWithLifecycle()
     LaunchedEffect(pending) { pending?.let { id -> MainActivity.pending.value = null; app.dao.connection(id)?.let { act.open(it) } ?: act.toast(a.getString(R.string.connection_gone)) } }
-    Box(Modifier.fillMaxSize()) {
-        NavHost(nav, "home") {
-            composable("home") { HomeScreen(act) }
+    val session by MainActivity.session.collectAsStateWithLifecycle()
+    LaunchedEffect(session) { session?.let { id -> MainActivity.session.value = null; app.sessions.terminals.value.find { it.id == id }?.let(act::show) } }
+    LaunchedEffect(Unit) { a.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { Updates.checkDaily() } }
+    // Tablets and unfolded phones: the list stays next to the open screen. A phone on its side is wide too, but not tall enough.
+    val wide = LocalConfiguration.current.run { smallestScreenWidthDp >= 600 && screenWidthDp >= 840 }
+    Box(Modifier.fillMaxSize()) { Row {
+        if (wide) { Box(Modifier.width(340.dp).consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) { HomeScreen(act) }; VerticalDivider() }
+        NavHost(nav, "home", Modifier.weight(1f).then(if (wide) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier)) {
+            composable("home") { if (wide) Box(Modifier.fillMaxSize(), Alignment.Center) { Text(stringResource(R.string.pick_connection), color = MaterialTheme.colorScheme.onSurfaceVariant) } else HomeScreen(act) }
             composable("settings") { SettingsScreen(act, a) }
             composable("keys") { KeysScreen(act) }
             composable("log/{key}") { LogScreen(act, it.arguments!!.getString("key")!!) }
@@ -139,7 +158,7 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
             composable("forward/{id}") { ForwardEditor(act, it.arguments!!.getString("id")!!.toLong()) }
             composable("term/{id}") { TerminalScreen(act, it.arguments!!.getString("id")!!.toLong()) }
             composable("files/{id}/{scp}") { FilesScreen(act, it.arguments!!.getString("id")!!.toLong(), it.arguments!!.getString("scp") == "true") }
-        }
+        } }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) { Snackbar(it, actionOnNewLine = it.visuals.message.length > 40) }
     }
     // Any web page can send an ssh:// link, so connect only after confirmation.
@@ -148,23 +167,26 @@ class Actions(private val a: MainActivity, val nav: NavHostController, private v
         { a.quick.value = null }) { a.quick.value = null; act.open(q.connection, q.user) } }
     val stop by a.disconnectAll.collectAsStateWithLifecycle()
     if (stop) Ask(stringResource(R.string.disconnect_all), stringResource(R.string.disconnect_all_sure), stringResource(R.string.disconnect_all), { a.disconnectAll.value = false }) { a.disconnectAll.value = false; app.sessions.closeAll() }
-    ImportDialog(a)
+    ImportDialog(a); HostsDialog(a)
     ServiceWatch.Warning(snack)
     val prompts by app.prompts.queue.collectAsStateWithLifecycle()
-    prompts.firstOrNull()?.let { key(it) { PromptDialog(it) } }
+    prompts.firstOrNull()?.let { key(it) { PromptDialog(a, it) } }
+    SecurityKeys.Dialog(a, prompts.firstOrNull() as? Prompt.SecurityKey)
 }
 
 @Composable fun Ask(title: String, text: String, ok: String, cancel: () -> Unit, confirm: () -> Unit) = AlertDialog(cancel,
     confirmButton = { TextButton(confirm) { Text(ok) } }, dismissButton = { TextButton(cancel) { Text(stringResource(R.string.cancel)) } },
     title = { ScreenGuard.ForThisWindow(); Text(title) }, text = { Text(text) })
 
-@Composable private fun PromptDialog(p: Prompt) = when (p) {
+@Composable private fun PromptDialog(a: MainActivity, p: Prompt) = when (p) {
+    is Prompt.Confirm -> LaunchedEffect(p) { a.lifecycle.withStarted {}; app.lock.confirm(a, p.signature) { p.answer.complete(it) } }
+    is Prompt.SecurityKey -> {} // see SecurityKeys.Dialog
     is Prompt.Text -> {
         var v by remember { mutableStateOf("") }
         AlertDialog({}, confirmButton = { TextButton({ p.answer.complete(v) }) { Text(stringResource(R.string.ok)) } },
             dismissButton = { TextButton({ p.cancel() }) { Text(stringResource(R.string.cancel)) } },
             title = { ScreenGuard.ForThisWindow(); Text(p.title) },
-            text = { Field(v, { v = it }, when (p.message.trim().removeSuffix(":").let { m -> if (m.equals("password", true)) "Password" else m }) { "Login" -> stringResource(R.string.username); "Password" -> stringResource(R.string.password); "Key passphrase" -> stringResource(R.string.passphrase); else -> p.message }, secret = p.secret) })
+            text = { Field(v, { v = it }, when (p.message.trim().removeSuffix(":").let { m -> if (m.equals("password", true)) "Password" else m }) { "Login" -> stringResource(R.string.username); "Password" -> stringResource(R.string.password); "Key passphrase" -> stringResource(R.string.passphrase); "PIN of the security key" -> stringResource(R.string.sk_pin); "Wrong PIN of the security key" -> stringResource(R.string.sk_wrong_pin); else -> p.message }, secret = p.secret) })
     }
     is Prompt.HostKey -> {
         val changed = p.known.isNotEmpty()

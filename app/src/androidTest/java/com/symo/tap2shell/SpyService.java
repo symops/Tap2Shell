@@ -39,6 +39,6 @@ public class SpyService extends AccessibilityService {
         if ("com.symo.tap2shell.debug".contentEquals(n.getPackageName() == null ? "" : n.getPackageName())) { if (n.getText() != null) t.append(n.getText()).append('|'); if (n.getContentDescription() != null) t.append(n.getContentDescription()).append('|'); }
         for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), t);
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { if (events.length() < 1500 && "com.symo.tap2shell.debug".contentEquals(e.getPackageName() == null ? "" : e.getPackageName())) events.append(e.getText()).append(e.getContentDescription()).append('|'); }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) { if (events.length() < 1500 && "com.symo.tap2shell.debug".contentEquals(e.getPackageName() == null ? "" : e.getPackageName())) events.append(e.getText()).append(e.getBeforeText()).append(e.getContentDescription()).append('|'); }
     @Override public void onInterrupt() {}
 }

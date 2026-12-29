@@ -4,6 +4,7 @@ import android.content.Context
 import com.symo.tap2shell.transport.*
 import com.symo.tap2shell.transport.pty.PtyProcessTransport
 import com.symo.tap2shell.transport.ssh.SshLink
+import com.symo.tap2shell.transport.ssh.Tmux
 import java.io.File
 import java.io.IOException
 
@@ -25,6 +26,8 @@ private class MoshTransport(private val context: Context, private val spec: Sess
     private var link: SshLink? = null
     private var client: PtyProcessTransport? = null
     private var size = PtySize(80, 24)
+    @Volatile override var kept: Kept? = null
+        private set
 
     override fun start(size: PtySize, sink: TerminalTransport.Sink) {
         synchronized(lock) { this.size = size }
@@ -34,7 +37,11 @@ private class MoshTransport(private val context: Context, private val spec: Sess
         try {
             ssh.connect()
             ip = ssh.remoteAddress ?: spec.endpoint!!.host
-            reply = ssh.exec(spec.moshCommand?.takeIf { it.isNotBlank() } ?: MoshProvider.DEFAULT_COMMAND, 20_000, size)
+            var command = spec.moshCommand?.takeIf { it.isNotBlank() } ?: MoshProvider.DEFAULT_COMMAND
+            // A command with "--" already says what to run
+            val name = spec.keep?.takeIf { " -- " !in command }
+            if (name != null) { kept = Tmux.prepare(ssh, name, size, spec.first).also { env.log("tmux session $name: ${it.name.lowercase()}") }; if (kept != Kept.NO_TMUX) command += " -- " + Tmux.attach(name) }
+            reply = ssh.exec(command, 20_000, size)
         } finally { ssh.close(); synchronized(lock) { link = null } }
         val m = Regex("""MOSH CONNECT (\d{1,5}) ([A-Za-z0-9/+]{22})""").find(reply)
             ?: throw IOException("mosh-server: " + reply.trim().take(500).ifEmpty { "no reply" }).also { env.log(it.message!!) }

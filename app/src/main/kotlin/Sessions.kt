@@ -15,6 +15,7 @@ import com.symo.tap2shell.transport.*
 import com.symo.tap2shell.transport.ssh.RemoteFiles
 import com.symo.tap2shell.transport.ssh.SftpUnavailable
 import com.symo.tap2shell.transport.ssh.SshLink
+import com.symo.tap2shell.transport.ssh.Tmux
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import kotlinx.coroutines.*
@@ -32,6 +33,8 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     lateinit var terminal: TerminalSession
     lateinit var transport: TerminalTransport
     val upload = MutableStateFlow<Upload?>(null)
+    /** Number of the tmux session on the server, or 0. */
+    var kept = 0
     private val uploads = kotlinx.coroutines.sync.Mutex()
     /** The view showing the session now. */
     var host: com.termux.view.TerminalHost? = null
@@ -39,7 +42,9 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
 
     override fun onConnected() {
         state.value = State.CONNECTED; if (connectedAt == 0L) connectedAt = SystemClock.elapsedRealtime()
-        if (!snippet.isNullOrBlank()) send(snippet)
+        if (transport.kept == Kept.NO_TMUX) terminal.print(note(R.string.no_tmux))
+        // In tmux the command is typed once, when the session is created, see SessionSpec.first
+        if (!snippet.isNullOrBlank() && (transport.kept == null || transport.kept == Kept.NO_TMUX)) send(snippet)
     }
     private fun log(m: String) { connection?.let { app.logs.writer(it)(m) } }
     private fun note(id: Int) = "\r\n\u001b[0;33m[" + app.getString(id) + "]\u001b[0m\r\n"
@@ -62,6 +67,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
         (exitCode == 0 || (connection?.type != Protocol.MOSH && SystemClock.elapsedRealtime() - connectedAt > 3000))
 
     override fun onClosed(exitCode: Int, error: String?) {
+        if (watched.value && !shown) Notices.show(this, R.string.notice_done); watch(false)
         state.value = State.CLOSED; log(if (error != null) "session ended: $error" else "session closed, exit code $exitCode")
         terminal.print("\r\n\u001b[0;33m[" + when {
             error != null -> app.getString(R.string.session_error, localized(error))
@@ -71,12 +77,40 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
         app.sessions.dropFinishedTwins(this); app.sessions.changed()
         if (endedByUser(exitCode, error)) ended.tryEmit(Unit)
     }
-    override fun onTextChanged(s: TerminalSession) { host?.onScreenUpdated() }
+    override fun onTextChanged(s: TerminalSession) {
+        host?.onScreenUpdated(); output = SystemClock.elapsedRealtime()
+        // Keep the processor awake long enough to see that the output has stopped
+        if (watched.value && !shown) wake.acquire(QUIET_SCREEN + 3000)
+    }
+
+    // --- Notifications while the session is not on the screen ---
+    private val shown get() = view != null && MainActivity.visible
+    private var output = 0L; private var called = 0L; private var watcher: Job? = null
+    private val wake by lazy { app.getSystemService<android.os.PowerManager>()!!.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "tap2shell:watch").apply { setReferenceCounted(false) } }
+    /** The user asked to be told when the program finishes or waits for an answer. */
+    val watched = MutableStateFlow(false)
+    fun watch(on: Boolean) {
+        watched.value = on; watcher?.cancel(); if (!on) return
+        watcher = app.scope.launch { var seen = SystemClock.elapsedRealtime(); while (true) { delay(1000); val now = SystemClock.elapsedRealtime()
+            // Only what happened after the user looked away matters
+            if (shown || state.value != State.CONNECTED) seen = now else if (output > seen && settled(now - output)) { watched.value = false; Notices.show(this@LiveSession, R.string.notice_done); break } } }
+    }
+    /** A prompt or a question leaves the cursor after some text; a program that has just been silent usually leaves it at the start of a line. */
+    private fun settled(quiet: Long): Boolean {
+        val e = terminal.emulator ?: return false; val inTmux = kept > 0 && transport.kept != Kept.NO_TMUX
+        return if (e.isAlternateBufferActive && (!inTmux || !e.isCursorEnabled)) quiet >= QUIET_SCREEN else quiet >= QUIET_LINE && e.cursorCol != 0
+    }
+    private fun call(title: Int, text: String) {
+        val now = SystemClock.elapsedRealtime(); if (shown || !app.settings.prefs.value.notices || now - called < 3000) return
+        called = now; Notices.show(this, title, text)
+    }
+    override fun onNotice(text: String) = call(R.string.notice_call, text)
+    private companion object { const val QUIET_LINE = 5000L; const val QUIET_SCREEN = 10_000L }
     override fun onTitleChanged(s: TerminalSession) {}
     override fun onSessionFinished(s: TerminalSession) {}
     override fun onCopyTextToClipboard(s: TerminalSession, text: String?) {
         // OSC 52 comes from the server: accept it only while the session is on screen.
-        if (text != null && view != null) app.getSystemService<ClipboardManager>()?.setPrimaryClip(ClipData.newPlainText("terminal", text))
+        if (text != null && view != null) copyText("terminal", text, sensitive = true) // there may be a password on the screen
     }
     override fun onPasteTextFromClipboard(s: TerminalSession?) = paste()
     fun paste() {
@@ -97,6 +131,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
         } catch (e: CancellationException) { throw e } catch (e: Exception) { app.sessions.errors.tryEmit(localized(e.message ?: e.toString())) } finally { upload.value = null }
     }
     override fun onBell(s: TerminalSession) {
+        call(R.string.notice_call, title)
         if (app.settings.prefs.value.bell && view != null) app.getSystemService<Vibrator>()?.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
     }
     override fun onColorsChanged(s: TerminalSession) { view?.let { it.setBackgroundColor(it.mEmulator?.mColors?.mCurrentColors?.get(257) ?: return); it.invalidate() } }
@@ -143,7 +178,7 @@ class Sessions(private val app: App) {
     suspend fun endpoint(c: Connection, seen: Set<Long> = emptySet()): Endpoint = withContext(Dispatchers.IO) {
         if (c.id != 0L && c.id in seen) throw IOException(app.getString(R.string.via_loop))
         val i = c.identityId?.let { app.dao.identity(it) }
-        val cred = try { Credentials(i?.username, Vault.openText(i?.password), i?.privateKey?.let(Vault::open), Vault.openText(i?.passphrase)) }
+        val cred = try { Credentials(i?.username, Vault.openText(i?.password), i?.privateKey?.let(Vault::open), Vault.openText(i?.passphrase), i?.phoneKey?.let { k -> PhoneKeys.signer(k, i.publicKey!!) }, i?.certificate) }
             catch (e: java.security.GeneralSecurityException) { throw IOException(app.getString(R.string.vault_error), e) }
         val via = c.viaId?.takeIf { c.type == Protocol.SSH || c.type == Protocol.MOSH }?.let { app.dao.connection(it) ?: throw IOException("via") }
         Endpoint(c.host, c.port, cred, via?.let { endpoint(it, seen + c.id) }, c.legacyAlgorithms, c.family)
@@ -154,7 +189,9 @@ class Sessions(private val app: App) {
         val e = if (c.type == Protocol.LOCAL) null else endpoint(c).let { if (quickUser == null) it else Endpoint(it.host, it.port, Credentials(quickUser)) }
         val snippet = c.snippetId?.takeIf { c.type != Protocol.TELNET }?.let { app.dao.snippet(it)?.content }
         val s = LiveSession(nextId++, c.title, c, snippet); app.logs.start(c)
-        val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding, adb = c.adb)
+        // Two terminals of one host get different sessions; the lowest free number brings back the one left last time
+        if (c.keepSession && (c.type == Protocol.SSH || c.type == Protocol.MOSH)) { val used = terminals.value.filter { it.state.value != State.CLOSED && it.connection?.host == c.host && it.connection.port == c.port }.map { it.kept }; s.kept = generateSequence(1) { it + 1 }.first { it !in used } }
+        val spec = SessionSpec(c.type, e, c.moshCommand, c.agentForwarding, adb = c.adb, keep = s.kept.takeIf { it > 0 }?.let(Tmux::name), first = snippet)
         val provider = app.providers.getValue(c.type)
         val transport = if (c.type != Protocol.SSH) provider.create(spec, env(s, c)) else {
             val prompter = Remembering(app.prompts.prompter(s))
@@ -173,7 +210,7 @@ class Sessions(private val app: App) {
     }
 
     fun close(s: LiveSession) {
-        app.prompts.cancel(s); s.host = null; s.terminal.finishIfRunning()
+        app.prompts.cancel(s); s.watch(false); Notices.clear(s); s.host = null; s.terminal.finishIfRunning()
         terminals.update { it - s }; changed()
     }
 

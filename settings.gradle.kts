@@ -5,4 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Tap2Shell"
 include(":app", ":data", ":terminal")
-include(":transport:api", ":transport:ssh", ":transport:telnet", ":transport:pty", ":transport:local", ":transport:shizuku", ":transport:mosh")
+include(":transport:api", ":transport:fido", ":transport:ssh", ":transport:telnet", ":transport:pty", ":transport:local", ":transport:shizuku", ":transport:mosh")
