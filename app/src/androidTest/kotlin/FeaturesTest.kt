@@ -44,6 +44,13 @@ class FeaturesTest {
         n.contentIntent.send(); waitFor("the session is shown") { MainActivity.visible && live.host != null }; waitFor("the notification is removed") { notes.isEmpty() }
         onMain { app.settings.update { it.copy(notices = false) } }; type("sleep 3; printf '\\a'; echo rang\r"); away(); waitFor("bell", 20_000) { screen().contains("\nrang") }; Thread.sleep(1000); assertTrue("turned off", notes.isEmpty())
     }
+    /** A server may send any number of messages of any length: one short notification, and the app keeps working. */
+    @Test fun floodOfMessagesIsHarmless() {
+        open(); type("sleep 4; x=\$(printf '%0900d' 7); i=0; while [ \$i -lt 3000 ]; do printf '\\033]9;%s\\007' \$x; i=\$((i+1)); done; echo flood-\$((40+2))\r"); Thread.sleep(300); away()
+        waitFor("notification", 20_000) { notes.isNotEmpty() }; waitFor("the end of the output", 90_000) { screen().contains("flood-42") }
+        assertEquals(1, notes.size); assertEquals(200, notes.single().extras.getCharSequence("android.text")!!.length); notes.single().contentIntent.send(); waitFor("the session is shown") { MainActivity.visible && live.host != null }
+        type("echo alive-\$((50+1))\r"); waitFor("the shell answers") { screen().contains("alive-51") }
+    }
     @Test fun tellsWhenFinished() {
         open(); find(By.textStartsWith(live.title)).click(); find(By.text(s(R.string.watch))).click(); waitFor("watched") { live.watched.value }
         Thread.sleep(7000); assertTrue("the user sees the prompt", live.watched.value && notes.isEmpty())

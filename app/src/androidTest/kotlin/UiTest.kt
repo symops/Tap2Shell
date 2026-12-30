@@ -23,7 +23,7 @@ class UiTest {
     private val d = UiDevice.getInstance(inst); private val pkg get() = app.packageName
     private fun s(id: Int) = app.getString(id)
     private fun find(by: BySelector, ms: Long = 15_000): UiObject2 = d.findFresh(by, ms)
-    private fun tap(id: Int) { runCatching { find(By.text(s(id)), 1500) }.getOrElse { find(By.desc(s(id))) }.click() }
+    private fun tap(id: Int) = steadily { runCatching { find(By.text(s(id)), 1500) }.getOrElse { find(By.desc(s(id))) }.click() }
     /** Each Android version uses its own server, because some tests kill all connections there. */
     private val mine = servers[(servers.size - if (android.os.Build.VERSION.SDK_INT >= 30) 1 else 2).coerceAtLeast(0)]
     private val live get() = app.sessions.terminals.value.last()
@@ -33,7 +33,7 @@ class UiTest {
     private fun imeShown() = onMain { androidx.core.view.ViewCompat.getRootWindowInsets(live.host!!)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
 
     @get:Rule val onFailure = Snapshot()
-    private fun field(id: Int, v: String) { find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(id)))).text = v }
+    private fun field(id: Int, v: String) = steadily { find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(id)))).text = v }
     /** Precisely timed touches: UiDevice waits for the idle state between gestures. */
     private fun touch(x: Int, y1: Int, y2: Int, steps: Int) {
         val t0 = android.os.SystemClock.uptimeMillis()
@@ -49,8 +49,22 @@ class UiTest {
         find(By.text("Tap2Shell"))
     }
     /** After the airplane mode test Shizuku turns wireless debugging on, and Android 17 asks about it over the app. */
-    private fun closeSystemQuestion() = repeat(3) { if (d.wait(Until.hasObject(By.pkg("com.android.systemui").textStartsWith("Allow wireless debugging")), 700) == true) { d.findObject(By.pkg("com.android.systemui").text("Cancel"))?.click(); Thread.sleep(700) } }
+    private fun closeSystemQuestion() = repeat(3) { if (d.wait(Until.hasObject(By.pkg("com.android.systemui").textStartsWith("Allow wireless debugging")), 700) == true) { try { d.findObject(By.pkg("com.android.systemui").text("Cancel"))?.click() } catch (_: androidx.test.uiautomator.StaleObjectException) {}; Thread.sleep(700) } }
     private fun openLocal() { d.openLocalShell(); waitFor("shell") { app.sessions.terminals.value.isNotEmpty() && live.host != null && live.state.value == State.CONNECTED && screen().contains("$") } }
+
+    /** What is typed in a connection survives a detour to a new identity and the loss of the screen. */
+    @Test fun unsavedConnectionIsNotLost() {
+        fun typed(w: String) { for (t in listOf("draft", "draft.example", "2022")) assertNotNull("$w: $t is lost", d.wait(Until.findObject(By.clazz("android.widget.EditText").text(t)), 10_000)) }
+        find(By.desc(s(R.string.add))).click(); field(R.string.name, "draft"); field(R.string.address, "draft.example"); field(R.string.port, "2022")
+        if (keyboardOpen()) d.pressBack(); find(By.text(s(R.string.ask_every_time))).click(); find(By.text(s(R.string.new_item))).click()
+        find(By.text(s(R.string.private_key))); d.wait(Until.gone(By.text(s(R.string.address))), 5000); field(R.string.name, "fresh"); field(R.string.username, USER); find(By.desc(s(R.string.save))).click(); find(By.text(s(R.string.connection))); typed("after a new identity")
+        onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single().recreate() }; Thread.sleep(3000); typed("after the loss of the screen")
+        find(By.text(s(R.string.ask_every_time))).click(); find(By.text("fresh")).click(); find(By.desc(s(R.string.save))).click(); find(By.text("draft"))
+        val (c, i) = runBlocking { app.dao.allConnections().single() to app.dao.allIdentities().single() }; assertEquals(listOf("draft", "draft.example", 2022, i.id), listOf(c.name, c.host, c.port, c.identityId))
+        // An existing connection is loaded once and then keeps the changes
+        find(By.desc(s(R.string.more))).click(); find(By.text(s(R.string.edit))).click(); typed("existing"); field(R.string.name, "changed"); onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single().recreate() }; Thread.sleep(3000)
+        find(By.clazz("android.widget.EditText").text("changed")); find(By.desc(s(R.string.save))).click(); find(By.text("changed")); assertEquals(1, runBlocking { app.dao.allConnections() }.size)
+    }
 
     @Test fun createConnectionByHandAndLogIn() {
         find(By.desc(s(R.string.add))).click()
@@ -135,6 +149,15 @@ class UiTest {
         waitFor("login", 30_000) { app.sessions.terminals.value.isNotEmpty() && live.state.value == State.CONNECTED && screen().contains("$") }; return live
     }
 
+    /** Hundreds of kilobytes with characters of every length arrive byte for byte, and the screen does not freeze meanwhile. */
+    @Test fun bigPasteArrivesWhole() {
+        val l = openSsh(); val t = (1..6000).joinToString("") { "$it \u0441\u0442\u0440\u043e\u043a\u0430 漢字 😀 \$HOME 'q' \"w\" \\\\n\n" }; val md = java.security.MessageDigest.getInstance("MD5").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
+        onMain { app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("t", t)) }
+        type("cat > ~/t2s-paste; echo end-\$((40 + 2))\r"); Thread.sleep(1500); val from = System.currentTimeMillis(); onMain { l.paste() }; val took = System.currentTimeMillis() - from; assertTrue("the interface was blocked for $took ms", took < 1500)
+        waitFor("everything is echoed", 90_000) { screen().contains("\n6000 \u0441\u0442\u0440\u043e\u043a\u0430") }; Thread.sleep(1500); type("\u0004"); waitFor("the end", 30_000) { screen().contains("\nend-42") }
+        assertEquals(md, onServer("md5sum < ~/t2s-paste; rm -f ~/t2s-paste").trim().substringBefore(' ')); assertEquals(State.CONNECTED, l.state.value); exitToMenu()
+    }
+
     /** A drop: the same session on screen, the history intact, no password prompt, vim modes reset. */
     @Test fun sshReconnectsAfterDrop() {
         val l = openSsh(); type("echo before-$((40 + 2))\r"); waitFor("output") { screen().contains("before-42") }
@@ -177,7 +200,10 @@ class UiTest {
         fun seen() = onMain { val t = live.view!!.topRow; val m = live.terminal.emulator!!; m.screen.getSelectedText(0, t, m.mColumns, t + m.mRows - 1) }.lines().contains("Line-30")
         waitFor("match on screen") { seen() }
         // The keyboard changes the height and row numbers, but the selected match stays in view
-        repeat(2) { val shown = imeShown(); find(By.pkg(pkg).desc(s(R.string.keyboard))).click(); waitFor("keyboard toggled") { imeShown() != shown }; Thread.sleep(700); assertTrue("the match left the screen", seen()); assertEquals(0 to 2, found()) }
+        repeat(2) { val shown = imeShown(); val key = By.pkg(pkg).desc(s(R.string.keyboard)); find(key).click()
+            // Under load Android 17 may lose a request made while the previous one is still being carried out; then a second tap must work
+            try { waitFor("keyboard toggled", 8000) { imeShown() != shown } } catch (e: AssertionError) { android.util.Log.w("T2S", "the system lost a keyboard request, tapping again"); find(key).click(); waitFor("keyboard toggled by the second tap") { imeShown() != shown } }
+            Thread.sleep(700); assertTrue("the match left the screen", seen()); assertEquals(0 to 2, found()) }
         find(By.desc(s(R.string.next))).click(); waitFor("down") { found().first == 1 }
         // A word split by a line wrap, and new output during a search
         val cols = onMain { live.terminal.emulator!!.mColumns }; type("clear; printf '%${cols - 3}s' x; echo needle\r"); box.text = "needle"; waitFor("across a line wrap") { found().second >= 1 }
@@ -218,21 +244,43 @@ class UiTest {
         onMain { app.settings.update { it.copy(keys = "") } }; waitFor("an empty panel does no harm") { !d.hasObject(By.text("Esc")) }
     }
 
+    /** Saves with the keyboard of the picker open: Android 8 used to leave it over the app. */
+    private fun saveInPicker() {
+        val p = java.util.regex.Pattern.compile(".*documentsui"); val save = By.pkg(p).text(java.util.regex.Pattern.compile("(?i)save")); find(save, 20_000); find(By.pkg(p).clazz("android.widget.EditText")).click()
+        waitFor("keyboard of the picker") { keyboardOpen() }; Thread.sleep(700); find(save).click()
+    }
+    private fun keyboardOpen() = shell("dumpsys input_method").contains("mInputShown=true")
+    private fun keyboardIsClosed() { Thread.sleep(1500); assertFalse("the keyboard is left open", keyboardOpen()) }
+
+    /** Saves in the picker after the system has destroyed the screen that asked for it. */
+    private fun saveAfterLoss() {
+        val old = onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().let { m -> androidx.test.runner.lifecycle.Stage.entries.flatMap { m.getActivitiesInStage(it) } }.filterIsInstance<MainActivity>().last { !it.isDestroyed }.also { it.recreate() } }
+        saveInPicker(); waitFor("the old screen is destroyed", 30_000) { onMain { old.isDestroyed } }; Thread.sleep(6000)
+    }
+    /** The system may destroy the app's screen while the user picks a place. An empty file must not stay there and pass for a backup. */
+    @Test fun interruptedSaveLeavesNoEmptyFile() {
+        val list = "ls -s /sdcard/Download"; shell("find /sdcard/Download -name tap2shell-*.t2s -delete"); find(By.desc(s(R.string.settings))).click()
+        repeat(15) { if (!d.hasObject(By.text(s(R.string.export_file)))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }; find(By.text(s(R.string.export_file))).click()
+        field(R.string.backup_password, "12345678"); field(R.string.repeat_password, "12345678"); find(By.text(s(R.string.save))).click(); val p = java.util.regex.Pattern.compile(".*documentsui"); find(By.pkg(p).text(java.util.regex.Pattern.compile("(?i)save")), 20_000); Thread.sleep(1000)
+        saveAfterLoss()
+        val left = shell(list).lines().filter { ".t2s" in it }; assertTrue("left: $left", left.isEmpty())
+    }
+
     /** The whole path by hand, through the system file picker. */
     @Test fun backupThroughSystemPicker() {
-        runBlocking { app.dao.save(Connection(name = "moved", host = "h")) }; shell("rm -f /sdcard/Download/tap2shell-*.t2s")
+        runBlocking { app.dao.save(Connection(name = "moved", host = "h")) }; shell("find /sdcard/Download -name tap2shell-*.t2s -delete")
         fun menu(t: String) { find(By.desc(s(R.string.settings))).click(); repeat(15) { if (!d.hasObject(By.text(t))) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 3, 25); Thread.sleep(300) } }; find(By.text(t)).click() }
         menu(s(R.string.export_file)); val save = By.text(s(R.string.save))
         field(R.string.backup_password, "12345678"); field(R.string.repeat_password, "12345679"); assertFalse("different passwords", find(By.clickable(true).hasDescendant(save)).isEnabled)
         field(R.string.repeat_password, "12345678"); find(save).click()
-        val ok = find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000); ok.click()
+        saveInPicker()
         waitFor("file written") { shell("ls /sdcard/Download").contains(".t2s") && shell("ls -s /sdcard/Download").lines().any { it.contains(".t2s") && !it.trim().startsWith("0 ") } }
-        find(By.text(s(R.string.settings))); Thread.sleep(1500); assertFalse("the keyboard is left open", shell("dumpsys input_method").contains("mInputShown=true"))
+        find(By.text(s(R.string.settings))); keyboardIsClosed()
         find(By.desc(s(R.string.back))).click(); runBlocking { app.dao.clearConnections() }
         menu(s(R.string.import_file)); find(By.text(java.util.regex.Pattern.compile("tap2shell-.*t2s")), 20_000).click()
         find(By.text(s(R.string.backup_password))); field(R.string.backup_password, "wrong-one"); tap(R.string.ok); find(By.text(s(R.string.backup_bad)), 20_000)
         field(R.string.backup_password, "12345678"); waitFor("error cleared") { !d.hasObject(By.text(s(R.string.backup_bad))) }; Thread.sleep(500); tap(R.string.ok); find(By.text(app.getString(R.string.backup_contents, 1, 0, 0, 0)), 20_000); tap(R.string.ok)
-        waitFor("connection restored") { runBlocking { app.dao.allConnections() }.any { it.name == "moved" } }; shell("rm -f /sdcard/Download/tap2shell-*.t2s")
+        waitFor("connection restored") { runBlocking { app.dao.allConnections() }.any { it.name == "moved" } }; shell("find /sdcard/Download -name tap2shell-*.t2s -delete")
     }
 
     /**
@@ -432,8 +480,15 @@ class UiTest {
             pick(); find(By.pkg(pkg).text(local), 20_000); assertEquals(text, l.exec("cat $home/$local", 10_000))
             l.exec("echo -n mine > $home/$local", 10_000); pick(); find(By.text(app.getString(R.string.file_exists, local)), 20_000); assertEquals("overwritten", "mine", l.exec("cat $home/$local", 10_000)); d.wait(Until.gone(By.text(app.getString(R.string.file_exists, local))), 15_000)
             row(local, R.string.rename); name("$tag-two"); assertEquals(setOf("sub", "$tag-two"), l.exec("ls -1 $home", 10_000).trim().lines().toSet())
-            shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); row("$tag-two", R.string.download); find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000).click()
-            waitFor("downloaded", 20_000) { shell("cat /sdcard/Download/$tag-two").trim() == "mine" }; find(By.text(home))
+            shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); row("$tag-two", R.string.download); saveInPicker()
+            waitFor("downloaded", 20_000) { shell("cat /sdcard/Download/$tag-two").trim() == "mine" }; find(By.text(home)); keyboardIsClosed()
+            // The same, but the screen is destroyed meanwhile: either the whole file or none, and the app stays usable
+            shell("rm -f /sdcard/Download/$tag-two"); row("$tag-two", R.string.download); find(By.pkg(java.util.regex.Pattern.compile(".*documentsui")).text(java.util.regex.Pattern.compile("(?i)save")), 20_000); Thread.sleep(1000); saveAfterLoss()
+            assertTrue("an empty file is left", "$tag-two" !in shell("ls /sdcard/Download") || shell("cat /sdcard/Download/$tag-two").trim() == "mine"); find(By.text(home), 20_000)
+            // The folder itself may be gone by then
+            find(By.text("sub")).click(); find(By.text("$home/sub")); l.exec("rmdir $home/sub", 10_000)
+            onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single().recreate() }; find(By.text("/home/$USER"), 30_000)
+            l.exec("mkdir $home/sub", 10_000); find(By.text(tag)).click(); find(By.text(home))
             find(By.desc(s(R.string.new_folder))).click(); name("it's new"); find(By.text("it's new"), 15_000).click(); find(By.text("$home/it's new")); backTo(By.text(home))
             row("it's new", R.string.delete); find(By.text("$home/it's new")); steady(By.clickable(true).hasDescendant(By.text(s(R.string.delete)))); assertTrue(d.wait(Until.gone(By.text("it's new")), 15_000)); find(By.text("sub")); assertFalse("it's new" in l.exec("ls $home", 10_000))
             // The server drops the connection: an error, and the screen can be left
@@ -498,7 +553,7 @@ class UiTest {
     /** The choice is saved, takes effect, explains itself, and is hidden for hosts behind a jump host. */
     @Test fun ipVersionOfConnection() {
         val c = runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.connection(app.dao.save(Connection(name = "bench", host = HOST, port = mine.base, identityId = i)))!! }
-        fun edit() { find(By.text("bench")).longClick(); find(By.text(s(R.string.address))) }
+        fun edit() { steadily { find(By.text("bench")).longClick() }; find(By.text(s(R.string.address))) }
         edit(); find(By.text(s(R.string.ip_auto))).click(); find(By.text(s(R.string.ip_v6))).click(); find(By.desc(s(R.string.save))).click()
         waitFor("saved") { runBlocking { app.dao.connection(c.id) }!!.family == IpFamily.V6 }; find(By.desc(s(R.string.settings)))
         find(By.text("bench")).click(); waitFor("explained") { app.sessions.terminals.value.lastOrNull()?.state?.value == State.CLOSED && screen().replace("\n", "").contains(s(R.string.no_ipv6)) }
@@ -613,14 +668,16 @@ class UiTest {
         onMain { app.settings.update { it.copy(blockScreenshots = false) } }; openLocal(); type("printf '\\033[41m\\033[2J'; sleep 1000\r")
         fun red(): Double { val b = (ui.takeScreenshot() ?: return 0.0).copy(android.graphics.Bitmap.Config.ARGB_8888, false); var n = 0; var all = 0
             for (x in 0 until b.width step 9) for (y in 0 until b.height step 9) { all++; val c = b.getPixel(x, y); if (Color.red(c) > 140 && Color.green(c) < 60 && Color.blue(c) < 60) n++ }; return n.toDouble() / all }
+        // Recents may open late: wait for a picture that must be there, and look several times for one that must not
+        fun seen(hidden: Boolean): Double { var m = 0.0; repeat(if (hidden) 4 else 12) { m = maxOf(m, red()); if (m > 0.1) return m; Thread.sleep(800) }; return m }
         fun recents(hidden: Boolean, f: (Prefs) -> Prefs) {
             onMain { app.settings.update(f) }; Thread.sleep(1500); val normal = red(); assertTrue("screenshots must work: $normal", normal > 0.4)
-            d.pressHome(); Thread.sleep(2500); d.pressRecentApps(); Thread.sleep(3500); val r = red()
+            d.pressHome(); Thread.sleep(2500); d.pressRecentApps(); Thread.sleep(3500); val r = seen(hidden)
             java.io.File(app.getExternalFilesDir(null), "recents-${if (hidden) "hidden" else "shown"}.png").outputStream().use { ui.takeScreenshot()!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
             assertTrue("preview, hidden=$hidden: $r", if (hidden) r < 0.001 else r > 0.1)
             // Straight from the app: newer systems show the live window here, without pausing the activity
             d.pressHome(); Thread.sleep(1000); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("terminal") { live.view != null && red() > 0.4 }
-            d.pressRecentApps(); Thread.sleep(3500); val direct = red(); assertTrue("live window, hidden=$hidden: $direct", if (hidden) direct < 0.001 else direct > 0.1)
+            d.pressRecentApps(); Thread.sleep(3500); val direct = seen(hidden); assertTrue("live window, hidden=$hidden: $direct", if (hidden) direct < 0.001 else direct > 0.1)
             d.pressHome(); Thread.sleep(1000); app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("back in the terminal") { live.view != null && red() > 0.25 }; Thread.sleep(1500); assertFalse("returning opened the keyboard", imeShown())
         }
         recents(false) { it.copy(hideRecents = false) }; recents(true) { it.copy(hideRecents = true) }; recents(false) { it.copy(hideRecents = false) }

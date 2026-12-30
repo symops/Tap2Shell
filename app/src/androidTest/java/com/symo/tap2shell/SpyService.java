@@ -27,7 +27,14 @@ public class SpyService extends AccessibilityService {
         if (Build.VERSION.SDK_INT >= 30) takeScreenshot(0, getMainExecutor(), new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult r) {
                 Bitmap b = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace()).copy(Bitmap.Config.ARGB_8888, false);
-                int lit = 0; for (int i = 0; i < 400; i++) if (b.getPixel(i * 37 % b.getWidth(), b.getHeight() / 6 + i * 53 % (b.getHeight() * 2 / 3)) != Color.BLACK) lit++;
+                // The keyboard is a window of another app, which nobody hides; only the lower half may belong to it
+                android.graphics.Rect ime = new android.graphics.Rect();
+                for (AccessibilityWindowInfo w : getWindows()) if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    if (Build.VERSION.SDK_INT >= 33) { android.graphics.Region g = new android.graphics.Region(); w.getRegionInScreen(g); ime = g.getBounds(); } else w.getBoundsInScreen(ime); }
+                if (ime.top < b.getHeight() / 2) ime.setEmpty();
+                int lit = 0, keys = 0; for (int i = 0; i < 400; i++) { int x = i * 37 % b.getWidth(), y = b.getHeight() / 6 + i * 53 % (b.getHeight() * 2 / 3); if (b.getPixel(x, y) != Color.BLACK) { if (ime.contains(x, y)) keys++; else lit++; } }
+                if (keys > 0) Log.i("T2SSPY", "KEYBOARD " + ime + " " + keys);
+                if (lit > 0) try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(getExternalFilesDir(null), "spy-" + lit + ".png"))) { b.compress(Bitmap.CompressFormat.PNG, 90, o); } catch (java.io.IOException e) { Log.i("T2SSPY", "no picture: " + e); }
                 Log.i("T2SSPY", "SHOT lit=" + lit); r.getHardwareBuffer().close();
             }
             @Override public void onFailure(int code) { Log.i("T2SSPY", "SHOT error=" + code); }

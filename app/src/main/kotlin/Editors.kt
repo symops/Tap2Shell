@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,10 +65,16 @@ import kotlinx.coroutines.withContext
 }
 private fun validPort(s: String) = s.toIntOrNull() in 1..65535
 
+/** There are no secrets in a connection: they belong to the identity. */
+private val connectionSaver = androidx.compose.runtime.saveable.Saver<Connection?, ArrayList<Any?>>(
+    { it?.run { arrayListOf(id, name, type.name, host, port, identityId, groupId, viaId, snippetId, moshCommand, backspaceCtrlH, agentForwarding, legacyAlgorithms, useCount, lastUsed, family.name, keepSession) } },
+    { Connection(it[0] as Long, it[1] as String, Protocol.valueOf(it[2] as String), it[3] as String, it[4] as Int, it[5] as Long?, it[6] as Long?, it[7] as Long?, it[8] as Long?, it[9] as String, it[10] as Boolean, it[11] as Boolean, it[12] as Boolean, it[13] as Int, it[14] as Long, com.symo.tap2shell.transport.IpFamily.valueOf(it[15] as String), it[16] as Boolean) })
+
 @Composable fun ConnectionEditor(act: Actions, id: Long) {
-    var c by remember { mutableStateOf<Connection?>(if (id == 0L) Connection() else null) }
-    var port by remember { mutableStateOf("22") }
-    LaunchedEffect(id) { if (id != 0L) app.dao.connection(id)?.let { c = it; port = it.port.toString() } }
+    // Saved, because a new identity is made on another screen, and the system may destroy this one
+    var c by rememberSaveable(stateSaver = connectionSaver) { mutableStateOf<Connection?>(if (id == 0L) Connection() else null) }
+    var port by rememberSaveable { mutableStateOf("22") }
+    LaunchedEffect(id) { if (c == null) app.dao.connection(id)?.let { c = it; port = it.port.toString() } }
     val v = c ?: return
     val ids by remember { app.dao.identities() }.collectAsStateWithLifecycle(emptyList()); val groups by remember { app.dao.groups() }.collectAsStateWithLifecycle(emptyList())
     val snippets by remember { app.dao.snippets() }.collectAsStateWithLifecycle(emptyList()); val all by remember { app.dao.connections() }.collectAsStateWithLifecycle(emptyList())

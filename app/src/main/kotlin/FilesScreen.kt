@@ -38,11 +38,13 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
     var live by remember { mutableStateOf<LiveFiles?>(null) }; var title by remember { mutableStateOf("") }; var dir by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }; var busy by remember { mutableStateOf(true) }; var transfer by remember { mutableStateOf<Transfer?>(null) }
     var naming by remember { mutableStateOf<Pair<RemoteFile?, String>?>(null) }; var delete by remember { mutableStateOf<RemoteFile?>(null) }; var saving by remember { mutableStateOf<RemoteFile?>(null) }
+    var last by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) } // the system may destroy the screen while a file is being picked
     var conn by remember { mutableStateOf<com.symo.tap2shell.data.Connection?>(null) }; var failed by remember { mutableStateOf<String?>(null) }
     fun work(f: suspend (RemoteFiles) -> Unit) { val c = live?.client ?: return; scope.launch { busy = true; try { f(c) } catch (e: CancellationException) { throw e } catch (e: Exception) { conn?.let { app.logs.writer(it)("files: ${e.message ?: e}") }; act.toast(if (live?.link?.isConnected == false) ctx.getString(R.string.not_connected) else localized(e.message ?: e.toString())) } finally { busy = false } } }
-    suspend fun show(c: RemoteFiles, path: String) { val (d, l) = withContext(Dispatchers.IO) { val r = c.resolve(path); r to c.list(r) }; dir = d; files = l; conn?.let { app.logs.writer(it)("files: $d, items: ${l.size}") } }
+    suspend fun show(c: RemoteFiles, path: String) { val (d, l) = withContext(Dispatchers.IO) { val r = c.resolve(path); r to c.list(r) }; dir = d; last = d; files = l; conn?.let { app.logs.writer(it)("files: $d, items: ${l.size}") } }
     LaunchedEffect(id) {
-        try { val c = app.dao.connection(id)!!; title = c.title; conn = c; val s = app.sessions.openFiles(c, scp); live = s; if (s.client == null) failed = localized(s.refusal.orEmpty()) else show(s.client!!, withContext(Dispatchers.IO) { s.client!!.home() }) }
+        try { val c = app.dao.connection(id)!!; title = c.title; conn = c; val s = app.sessions.openFiles(c, scp); live = s; if (s.client == null) failed = localized(s.refusal.orEmpty()) else {
+            val c = s.client!!; val back = last; if (back == null || try { show(c, back); false } catch (e: CancellationException) { throw e } catch (e: Exception) { true }) show(c, withContext(Dispatchers.IO) { c.home() }) } }
         catch (e: CancellationException) { throw e } catch (e: Exception) { failed = localized(e.message ?: e.toString()) } finally { busy = false }
     }
     DisposableEffect(id) { onDispose { transfer?.cancelled = true; (live?.let(::listOf) ?: app.sessions.files.value.filter { it.connection.id == id && it.client == null }).forEach(app.sessions::closeFiles) } }
@@ -61,7 +63,8 @@ private class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); 
         }
         show(c, d)
     } }
-    val get = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u -> val f = saving; saving = null; if (u != null && f != null) work { c ->
+    val view = androidx.compose.ui.platform.LocalView.current
+    val get = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u -> val f = saving; saving = null; scope.launch { hideKeyboardOfPicker(view) }; if (u != null && f == null) act.abandoned(u); if (u != null && f != null) work { c ->
         val t = Transfer(f.name); transfer = t
         try { withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(u, "wt")!!.use { o -> c.download(f.path, o) { t.bytes = it; !t.cancelled } } }; act.toast(ctx.getString(if (t.cancelled) R.string.cancelled else R.string.saved, f.name)) } finally { transfer = null }
     } }

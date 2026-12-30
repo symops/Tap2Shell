@@ -12,7 +12,9 @@ object Fonts {
     private val file get() = File(app.filesDir, "terminal-font")
     private var cached: Pair<String, Typeface>? = null
 
-    private fun load(f: File) = runCatching { Typeface.Builder(f).build() }.getOrNull()
+    /** Android 8.0 may release a dropped font while it measures some text, which is forbidden there and may abort the app. So nothing is dropped; there are few fonts, and they are mapped files. */
+    private val kept = java.util.Collections.synchronizedList(ArrayList<Typeface>())
+    private fun load(f: File) = runCatching { Typeface.Builder(f).build() }.getOrNull()?.also { if (android.os.Build.VERSION.SDK_INT < 28) kept += it }
     /** The columns of a terminal need characters of equal width. */
     private fun monospaced(t: Typeface) = Paint().run { typeface = t; textSize = 100f; abs(measureText("iiiiiiiiii") - measureText("WWWWWWWWWW")) < 1f && measureText("W") > 0 }
 

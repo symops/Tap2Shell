@@ -28,12 +28,23 @@ import com.symo.tap2shell.transport.SshConfig
 import java.io.IOException
 import java.security.GeneralSecurityException
 
+/**
+ * The system destroyed our screen while the user was choosing a place, so nothing remembers what to write there.
+ * An empty file must not pass for the real one: remove it and say so. A file that already has contents is not touched.
+ */
+fun abandoned(a: MainActivity, u: Uri) { a.lifecycleScope.launch {
+    val name = withContext(Dispatchers.IO) { val n = fileName(a, u); runCatching { if (a.contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } == 0L) android.provider.DocumentsContract.deleteDocument(a.contentResolver, u) }; n }
+    Toast.makeText(a, a.getString(R.string.cancelled, name), Toast.LENGTH_LONG).show()
+} }
+
 /** System file picker. Belongs to the window, not a screen: the app lock may remove the screen while a file is being picked. */
 class Files(private val a: MainActivity) {
     private var waiting: CompletableDeferred<Uri?>? = null
-    private val create = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { waiting?.complete(it) }
+    private val create = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { u ->
+        waiting?.complete(u) ?: u?.let { abandoned(a, it) }; a.lifecycleScope.launch { hideKeyboardOfPicker(a.window.decorView) }
+    }
     private val open = a.registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { waiting?.complete(it) }
-    private suspend fun ask(launch: () -> Unit): Uri? { waiting?.complete(null); hideKeyboard(a.window.decorView); return CompletableDeferred<Uri?>().also { waiting = it; launch() }.await() }
+    private suspend fun ask(launch: () -> Unit): Uri? { waiting?.complete(null); return CompletableDeferred<Uri?>().also { waiting = it; launch() }.await() }
     /** A file that has been read and awaits its password. */
     val opened = MutableStateFlow<ByteArray?>(null)
 

@@ -37,8 +37,10 @@ fun waitFor(what: String, ms: Long = 15_000, f: () -> Boolean) {
 fun <T> onMain(f: () -> T): T { val r = CompletableFuture<T>(); Handler(Looper.getMainLooper()).post { try { r.complete(f()) } catch (e: Throwable) { r.completeExceptionally(e) } }; return r.get(20, TimeUnit.SECONDS) }
 
 /** Old Android sometimes keeps showing tests an outdated screen. Setting the service info drops that cache. */
+/** Repeats an action whose object vanished while the screens were changing. */
+fun <T> steadily(f: () -> T): T { repeat(4) { try { return f() } catch (_: androidx.test.uiautomator.StaleObjectException) { Thread.sleep(300) } }; return f() }
 fun androidx.test.uiautomator.UiDevice.findFresh(by: androidx.test.uiautomator.BySelector, ms: Long): androidx.test.uiautomator.UiObject2 {
-    val u = androidx.test.uiautomator.Until.findObject(by); wait(u, ms / 2)?.let { return it }
+    val u = androidx.test.uiautomator.Until.findObject(by); wait(u, ms / 2)?.let { o -> Thread.sleep(60); try { o.visibleBounds; return o } catch (_: androidx.test.uiautomator.StaleObjectException) {} } // of a screen that is leaving
     android.util.Log.i("T2S", "refreshing the screen for $by"); runCatching { ui.serviceInfo = ui.serviceInfo }
     return wait(u, ms - ms / 2) ?: throw AssertionError("not on screen: $by")
 }

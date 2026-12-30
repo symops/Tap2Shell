@@ -202,6 +202,11 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
 }
 
 /** An open keyboard moves to the terminal together with the focus, so it must be hidden on the terminal's behalf. */
+/** The system "save as" screen opens the keyboard for the file name, and Android 8 may leave it open over our window. Only the window that has the focus can hide it. */
+suspend fun hideKeyboardOfPicker(v: android.view.View) {
+    kotlinx.coroutines.withTimeoutOrNull(3000) { while (!v.hasWindowFocus()) kotlinx.coroutines.delay(50) } ?: return
+    repeat(3) { hideKeyboard(v); kotlinx.coroutines.delay(200) } // it may still be on its way
+}
 fun hideKeyboard(v: android.view.View) { v.context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(v.windowToken, 0) }
 private fun toggleKeyboard(s: LiveSession) {
     val v = s.view ?: return; val imm = v.context.getSystemService<InputMethodManager>() ?: return

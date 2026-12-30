@@ -39,6 +39,19 @@ class PrivacyTest {
     private val password = { t: Int -> variation(t) == InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
     private val plain = { t: Int -> variation(t) == InputType.TYPE_CLASS_TEXT }
 
+    /** A dialog is a window of its own: it must follow the switch even while it is open, every time. */
+    @Test fun openDialogFollowsTheSwitch() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29)
+        find(By.text(app.getString(R.string.identities))).click(); Thread.sleep(1000); find(By.desc(app.getString(R.string.add))).click(); find(By.text(app.getString(R.string.paste))).click(); find(By.textStartsWith("-----"))
+        fun secure() = onMain { android.view.inspector.WindowInspector.getGlobalWindowViews().map { (it.layoutParams as android.view.WindowManager.LayoutParams).flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 } }
+        // At once, without waiting for the dialog to be redrawn
+        val a = onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single() }
+        fun now(on: Boolean) = onMain { ScreenGuard.apply(a, app.settings.prefs.value.copy(blockScreenshots = on), false); android.view.inspector.WindowInspector.getGlobalWindowViews().map { (it.layoutParams as android.view.WindowManager.LayoutParams).flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 } }
+        assertTrue("two windows", now(true).let { it.size >= 2 && it.all { x -> x } }); assertTrue(now(false).none { it })
+        var missed = 0
+        repeat(40) { i -> for (on in listOf(true, false)) { onMain { app.settings.update { it.copy(blockScreenshots = on) } }; Thread.sleep(250); val w = secure(); assertTrue("windows: $w", w.size >= 2); if (w.any { it != on }) { missed++; android.util.Log.w("T2S", "attempt $i, on=$on: $w") } } }
+        assertEquals("the dialog did not follow", 0, missed)
+    }
     @Test fun keyboardDoesNotLearn() {
         find(By.clazz("android.widget.EditText")).click(); private("quick connection") { variation(it) == InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }; d.pressBack()
         runBlocking { app.dao.save(Connection(name = "sh", type = Protocol.LOCAL, port = 0)) }; find(By.text("sh")).click(); waitFor("shell") { app.sessions.terminals.value.lastOrNull()?.state?.value == State.CONNECTED }

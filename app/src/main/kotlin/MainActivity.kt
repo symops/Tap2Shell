@@ -95,6 +95,7 @@ class MainActivity : FragmentActivity() {
 
 /** Actions shared by the screens. */
 class Actions(val activity: MainActivity, val nav: NavHostController, private val snack: SnackbarHostState) {
+    fun abandoned(u: android.net.Uri) = abandoned(activity, u)
     fun toast(m: String) { activity.lifecycleScope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m, withDismissAction = true) } }
     fun run(f: suspend () -> Unit) {
         activity.lifecycleScope.launch { try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { toast(localized(e.message ?: e.toString())) } }

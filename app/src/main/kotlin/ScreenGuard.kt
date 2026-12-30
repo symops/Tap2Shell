@@ -33,7 +33,16 @@ object ScreenGuard {
         if (Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!hidesRecents(p))
         hide(a.window.decorView, p.hideFromAccessibility)
         if (activity !== a) { activity = a; windows.clear(); covered = false; watch(a.window.decorView) }
+        // An open dialog copies the flag from the main window only when it is redrawn, which may happen too early or not at all
+        windows.forEach { if (it !== a.window.decorView) protect(it, secure) }
         if (covered && !hidesRecents(p)) cover(false)
+    }
+
+    private fun protect(root: View, on: Boolean) {
+        val f = WindowManager.LayoutParams.FLAG_SECURE; val p = root.layoutParams as? WindowManager.LayoutParams ?: return
+        if ((p.flags and f != 0) == on) return
+        p.flags = if (on) p.flags or f else p.flags and f.inv()
+        if (root.isAttachedToWindow) root.context.getSystemService(WindowManager::class.java).updateViewLayout(root, p)
     }
 
     private var activity: Activity? = null
