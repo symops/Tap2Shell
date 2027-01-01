@@ -26,7 +26,7 @@ class FeaturesTest {
     private fun screen() = onMain { live.terminal.emulator?.screen?.transcriptText.orEmpty() }
     private fun type(t: String) = onMain { live.terminal.write(t) }
     private val notes get() = app.getSystemService<NotificationManager>()!!.activeNotifications.filter { it.id >= 100 }.map { it.notification }
-    private fun launch() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    private fun launch() = restartApp()
 
     @get:Rule val onFailure = Snapshot()
     @Before fun start() {
@@ -43,6 +43,15 @@ class FeaturesTest {
         val n = notes.single(); assertEquals("Claude: needs an answer", n.extras.getCharSequence("android.text").toString()); assertNull("text on the lock screen", n.publicVersion.extras.getCharSequence("android.text"))
         n.contentIntent.send(); waitFor("the session is shown") { MainActivity.visible && live.host != null }; waitFor("the notification is removed") { notes.isEmpty() }
         onMain { app.settings.update { it.copy(notices = false) } }; type("sleep 3; printf '\\a'; echo rang\r"); away(); waitFor("bell", 20_000) { screen().contains("\nrang") }; Thread.sleep(1000); assertTrue("turned off", notes.isEmpty())
+    }
+    /** Closed and opened again at once: the old window may stop after the new one has started. */
+    @Test fun newWindowIsNotTakenForHidden() {
+        repeat(5) {
+            app.startActivity(android.content.Intent(app, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            Thread.sleep(3000); find(By.text("Tap2Shell"), 30_000); assertTrue("window $it is on the screen", MainActivity.visible)
+        }
+        open(); type("printf '\\a'; echo rang\r"); waitFor("bell") { screen().contains("\nrang") }; Thread.sleep(1000); assertTrue("nothing while on the screen", notes.isEmpty())
+        away()
     }
     /** A server may send any number of messages of any length: one short notification, and the app keeps working. */
     @Test fun floodOfMessagesIsHarmless() {
@@ -65,7 +74,10 @@ class FeaturesTest {
                 val row = (0 until e.mRows).last { e.screen.getSelectedText(0, it, e.mColumns, it).contains(text) }; val col = e.screen.getSelectedText(0, row, e.mColumns, row).indexOf(text)
                 val m = v.mRenderer; intArrayOf((at[0] + (col + 1.5f) * m.fontWidth).toInt(), (at[1] + (row + 0.7f) * m.fontLineSpacing + (m.fontLineSpacing * 0.2f)).toInt()) }; d.click(p[0], p[1])
         }
-        for (part in listOf("https", "end?x")) { tapOn(part); find(By.text(url)); find(By.text(s(R.string.cancel))).click(); d.wait(Until.gone(By.text(url)), 5000) }
+        for (part in listOf("https", "end?x")) { tapOn(part)
+            // On a busy emulator a tap may last long enough to select the text instead
+            if (d.wait(Until.findObject(By.text(url)), 5000) == null && d.hasObject(By.text(app.getString(android.R.string.copy)))) { android.util.Log.w("T2S", "the tap became a long one"); d.pressBack(); Thread.sleep(1000); tapOn(part) }
+            find(By.text(url)); find(By.text(s(R.string.cancel))).click(); d.wait(Until.gone(By.text(url)), 5000) }
         type("clear; echo plain text\r"); waitFor("text") { screen().lines().any { it.trim() == "plain text" } }; Thread.sleep(500); tapOn("plain"); assertNull(d.wait(Until.findObject(By.text(s(R.string.open_link))), 1500))
     }
     @Test fun fontAndSchemes() {
@@ -90,7 +102,8 @@ class FeaturesTest {
     @Test fun newVersionIsReported() {
         val sp = app.getSharedPreferences("updates", 0); sp.edit().clear().commit()
         try {
-            val v = runBlocking { Updates.check() }; val found = sp.getString("found", null)!!; assertTrue(found, Regex("\\d+(\\.\\d+)+").matches(found)); assertEquals(if (Updates.newer(found, BuildConfig.VERSION_NAME)) found else null, v)
+            fun online(f: suspend () -> String?): String? { repeat(3) { try { return runBlocking { f() } } catch (_: java.io.IOException) { Thread.sleep(10_000) } }; return runBlocking { f() } } // github.com may be out of reach for a moment
+            val v = online { Updates.check() }; val found = sp.getString("found", null)!!; assertTrue(found, Regex("\\d+(\\.\\d+)+").matches(found)); assertEquals(if (Updates.newer(found, BuildConfig.VERSION_NAME)) found else null, v)
             sp.edit().clear().commit(); runBlocking { Updates.checkDaily() }; assertFalse("off by default", sp.contains("at"))
             onMain { app.settings.update { it.copy(updates = true) } }; runBlocking { Updates.checkDaily() }; val at = sp.getLong("at", 0); assertTrue(at > 0); runBlocking { Updates.checkDaily() }; assertEquals("once a day", at, sp.getLong("at", 0))
             onMain { Updates.available.value = "99.0" }; find(By.text(s(R.string.new_version, "99.0"))); find(By.desc(s(R.string.hide))).click(); assertTrue(d.wait(Until.gone(By.text(s(R.string.new_version, "99.0"))), 5000)); assertEquals("99.0", sp.getString("dismissed", null))

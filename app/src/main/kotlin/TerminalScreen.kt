@@ -147,7 +147,9 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     val log: (() -> Unit)? = s.connection?.takeIf { it.type != Protocol.LOCAL || it.adb }?.let { c -> { act.log(c) } }
     fun font(d: Int) = app.settings.update { it.copy(fontSize = (it.fontSize + d).coerceIn(6, 40)) }
     DisposableEffect(p.keepScreenOn) { val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON; if (p.keepScreenOn) a.window.addFlags(f); onDispose { a.window.clearFlags(f) } }
-    LaunchedEffect(s) { s.ended.collect { s.host?.let(::hideKeyboard); act.nav.popBackStack("home", false) } }
+    // Also when it ended behind the lock. A finished session opened from the menu stays on the screen.
+    val sawLive = rememberSaveable(id) { state != State.CLOSED }
+    LaunchedEffect(s) { s.ended.collect { if (it && sawLive) { s.host?.let(::hideKeyboard); act.nav.popBackStack("home", false) } } }
     LaunchedEffect(p.terminalTheme) { TerminalThemes.apply(p.terminalTheme); s.view?.run { setBackgroundColor(bg); invalidate() } }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {

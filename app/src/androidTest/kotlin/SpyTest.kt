@@ -13,11 +13,16 @@ class SpyTest {
     private lateinit var d: UiDevice
     private val service get() = "${inst.context.packageName}/com.symo.tap2shell.SpyService"
     private fun s(id: Int) = app.getString(id)
-    /** What the spy has seen in the last [ms]. */
+    /** What the spy has seen in the last [ms]. A bright question of the system over the app is not a picture of the app: close it and look again. */
     private fun spy(kind: String, ms: Long = 2800): List<String> {
         fun all() = shell("logcat -d -v raw -s T2SSPY:I").lines().filter { it.startsWith(kind) }
-        // The first new record may have started before the action under test, so drop it.
-        val was = all().size; Thread.sleep(ms); waitFor("spy: $kind", 40_000) { all().size >= was + 3 }; return all().drop(was + 1)
+        fun question() = d.hasObject(By.pkg("com.android.systemui").textStartsWith("Allow wireless debugging"))
+        repeat(4) {
+            if (question()) { android.util.Log.w("T2S", "closing a question of the system"); runCatching { d.findObject(By.pkg("com.android.systemui").text("Cancel"))?.click() }; waitFor("the question is closed", 10_000) { !question() }; Thread.sleep(1500) }
+            // The first new record may have started before the action under test, so drop it.
+            val was = all().size; Thread.sleep(ms); waitFor("spy: $kind", 40_000) { all().size >= was + 3 }; val got = all().drop(was + 1); if (!question()) return got
+        }
+        throw AssertionError("the system keeps asking")
     }
 
     @Before fun start() {
@@ -26,7 +31,7 @@ class SpyTest {
         inst.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES); d = UiDevice.getInstance(inst); grant()
         shell("settings delete secure enabled_accessibility_services")
         onMain { app.sessions.closeAll(); app.settings.setPin(null); app.settings.update { Prefs(terminalTheme = "light", hideFromAccessibility = false, topBar = true) }; app.lock.locked.value = false }
-        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        restartApp()
         assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.settings))), 15_000)); assertNull(d.findObject(By.text(s(R.string.a11y_found))))
         shell("settings put secure enabled_accessibility_services $service"); shell("settings put secure accessibility_enabled 1")
         // Android freezes the process of the test APK as a background one, and the spy silently stops watching.
@@ -44,7 +49,7 @@ class SpyTest {
 
     /** With the content hidden the service is only mentioned, and "do not show again" does not make it trusted. */
     @Test fun hiddenModeOnlyMentions() {
-        fun restart() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        fun restart() = restartApp()
         onMain { ServiceWatch.told.clear(); app.settings.update { Prefs(terminalTheme = "light", topBar = true) } } // other tests may have shown it already
         waitFor("the note") { "T2S Spy" in ServiceWatch.note.orEmpty() }; Thread.sleep(700); val tree = spy("TREE"); assertTrue("the note is hidden from the service: $tree", tree.isNotEmpty() && tree.all { it.removePrefix("TREE").isBlank() })
         waitFor("the note goes away by itself", 30_000) { ServiceWatch.note == null }; restart(); Thread.sleep(4000); assertNull("once per start", ServiceWatch.note)
@@ -90,7 +95,7 @@ class SpyTest {
 
         onMain { app.settings.update { it.copy(hideFromAccessibility = false) } }
         // Trust is remembered: after "Not now" restart the screen, and the warning comes back once.
-        fun restart() = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        fun restart() = restartApp()
         restart(); assertNotNull(d.wait(Until.findObject(By.text(s(R.string.a11y_trust))), 10_000)); d.findObject(By.text(s(R.string.a11y_trust))).click()
         waitFor("trust saved") { app.settings.prefs.value.trustedServices.contains(service) }
         restart(); assertNotNull(d.wait(Until.findObject(By.desc(s(R.string.settings))), 10_000)); Thread.sleep(1000); assertNull(d.findObject(By.text(s(R.string.a11y_found))))

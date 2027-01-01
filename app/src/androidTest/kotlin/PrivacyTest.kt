@@ -24,7 +24,7 @@ class PrivacyTest {
     @Before fun start() {
         grant(); d.wakeUp(); shell("wm dismiss-keyguard"); shell("cmd statusbar collapse")
         onMain { app.sessions.closeAll(); app.settings.update { Prefs(hideFromAccessibility = false, blockScreenshots = false, topBar = true) } }; app.deleteAll()
-        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); find(By.text("Tap2Shell"), 60_000)
+        restartApp(); find(By.text("Tap2Shell"), 60_000)
     }
 
     /** What the system knows about the field being edited: input type to options. */
@@ -42,7 +42,7 @@ class PrivacyTest {
     /** A dialog is a window of its own: it must follow the switch even while it is open, every time. */
     @Test fun openDialogFollowsTheSwitch() {
         org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29)
-        find(By.text(app.getString(R.string.identities))).click(); Thread.sleep(1000); find(By.desc(app.getString(R.string.add))).click(); find(By.text(app.getString(R.string.paste))).click(); find(By.textStartsWith("-----"))
+        d.openTab(R.string.identities); Thread.sleep(1000); find(By.desc(app.getString(R.string.add))).click(); find(By.text(app.getString(R.string.paste))).click(); find(By.textStartsWith("-----"))
         fun secure() = onMain { android.view.inspector.WindowInspector.getGlobalWindowViews().map { (it.layoutParams as android.view.WindowManager.LayoutParams).flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 } }
         // At once, without waiting for the dialog to be redrawn
         val a = onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single() }
@@ -60,7 +60,7 @@ class PrivacyTest {
         private("terminal") { it == direct.inputType }
         find(By.desc(s(R.string.search))).click(); private("search") { plain(it) && it != direct.inputType }; find(By.desc(s(R.string.cancel))).click(); find(By.desc(s(R.string.back))).click()
         // An editor screen and a dialog, which is a window of its own
-        find(By.text(s(R.string.identities))).click(); find(By.desc(s(R.string.add))).click(); find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(R.string.password)))).click(); private("password", password)
+        d.openTab(R.string.identities); find(By.desc(s(R.string.add))).click(); find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(R.string.password)))).click(); private("password", password)
         find(By.clazz("android.widget.EditText").hasDescendant(By.text(s(R.string.name)))).click(); private("name", plain); d.pressBack(); Thread.sleep(700)
         find(By.text(s(R.string.paste))).click(); find(By.pkg(app.packageName).clazz("android.widget.EditText").hasDescendant(By.textStartsWith("-----"))).click(); private("private key") { password(it) && it and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0 }
     }
@@ -78,7 +78,7 @@ class PrivacyTest {
     /** The key is hidden while it is pasted, and its line breaks survive. */
     @Test fun pastedKeyIsHidden() {
         assertTrue(pem.lines().size > 3); val part = pem.lines()[1].take(24)
-        find(By.text(s(R.string.identities))).click(); find(By.desc(s(R.string.add))).click(); find(By.text(s(R.string.paste))).click()
+        d.openTab(R.string.identities); find(By.desc(s(R.string.add))).click(); find(By.text(s(R.string.paste))).click()
         onMain { copyText("key", pem, true) }; val box = By.pkg(app.packageName).clazz("android.widget.EditText").hasDescendant(By.textStartsWith("-----")); find(box).click(); d.pressKeyCode(android.view.KeyEvent.KEYCODE_V, android.view.KeyEvent.META_CTRL_ON)
         waitFor("pasted") { find(box).text.orEmpty().length >= pem.length }; val x = java.io.ByteArrayOutputStream().also { d.dumpWindowHierarchy(it) }.toString(); assertFalse("the key can be read on the screen", part in x || part in find(box).text)
         d.pressBack(); find(By.text(s(R.string.ok))).click(); find(By.textStartsWith("SHA256:")); find(By.textStartsWith("ssh-ed25519 "))

@@ -44,7 +44,9 @@ class MainActivity : FragmentActivity() {
         val pending = MutableStateFlow<Long?>(null)
         /** Id of the live session that a notification asks to show. */
         val session = MutableStateFlow<Long?>(null)
-        @Volatile var visible = false
+        /** Closed and opened again at once, the old window stops after the new one has started, so the windows are counted. */
+        @Volatile private var started = 0
+        val visible get() = started > 0
         const val DISCONNECT_ALL = "com.symo.tap2shell.DISCONNECT_ALL"
     }
     val files = Files(this) // file pickers must be registered before onStart
@@ -61,7 +63,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         ScreenGuard.apply(this, app.settings.prefs.value, away) // before the first frame
         lifecycleScope.launch { app.settings.prefs.collect { ScreenGuard.apply(this@MainActivity, it, away) } }
-        if (state == null) handle(intent)
+        if (state == null) { Browsers.closeAll(); handle(intent) }
         // Before Android 9 the first field gets the focus at launch and the keyboard opens by itself. Give the focus to the window root.
         findViewById<android.view.ViewGroup>(android.R.id.content).run { descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; isFocusable = true; isFocusableInTouchMode = true }
         setContent { Root(this) }
@@ -76,8 +78,9 @@ class MainActivity : FragmentActivity() {
     private var away = false
     override fun onResume() { super.onResume(); away = false; ScreenGuard.apply(this, app.settings.prefs.value, away) }
     override fun onPause() { away = true; ScreenGuard.apply(this, app.settings.prefs.value, away); super.onPause() }
-    override fun onStart() { super.onStart(); visible = true; app.lock.onShown(); app.sessions.terminals.value.filter { it.view != null }.forEach(Notices::clear) }
-    override fun onStop() { super.onStop(); visible = false; if (!isChangingConfigurations) app.lock.onHidden() }
+    override fun onStart() { super.onStart(); started++; app.lock.onShown(); app.sessions.terminals.value.filter { it.view != null }.forEach(Notices::clear) }
+    override fun onDestroy() { super.onDestroy(); if (isFinishing) Browsers.closeOf(this) }
+    override fun onStop() { super.onStop(); started--; if (!isChangingConfigurations) { app.lock.onHidden(); if (visible) app.lock.onShown() } }
 
     /** Android 17 requires a permission for the local network; without it, hosts on the internet still work. */
     suspend fun ensurePermissions(network: Boolean) {
@@ -122,7 +125,9 @@ class Actions(val activity: MainActivity, val nav: NavHostController, private va
         dark -> darkColorScheme(); else -> lightColorScheme()
     }) {
         val locked by app.lock.locked.collectAsStateWithLifecycle()
-        Private { Surface(Modifier.fillMaxSize()) { if (locked) LockScreen(a) else Main(a) } }
+        // The lock removes everything from the window, but the open screen and what is typed there must be back after unlocking
+        val behind = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        Private { Surface(Modifier.fillMaxSize()) { if (locked) LockScreen(a) else behind.SaveableStateProvider("main") { Main(a) } } }
     } }
 }
 
@@ -224,7 +229,11 @@ class Actions(val activity: MainActivity, val nav: NavHostController, private va
                 val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { app.settings.checkPin(pin) }
                 busy = false; pin = ""
                 if (ok) unlock() else error = app.settings.pinDelayMs().let { if (it > 0) a.getString(R.string.pin_wait, (it + 999) / 1000) else a.getString(R.string.pin_wrong) }
-            } }, enabled = pin.length >= 4 && !busy) { Text(stringResource(R.string.unlock)) }
+            } }, enabled = pin.length >= 4 && !busy) {
+                // The check is slow on purpose, and takes seconds on a slow phone: show that it is going on
+                if (busy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.unlock))
+            }
         }
         if (system) OutlinedButton({ app.lock.authenticate(a, ::unlock) }) { Text(stringResource(R.string.unlock_system)) }
     }

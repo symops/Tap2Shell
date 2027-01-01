@@ -28,7 +28,7 @@ class ShizukuTest {
         shell("am start -f 0x10800000 -n moe.shizuku.privileged.api/moe.shizuku.manager.MainActivity"); Thread.sleep(3000); d.pressHome()
         grant(); d.wakeUp(); shell("wm dismiss-keyguard"); shell("cmd statusbar collapse")
         onMain { app.sessions.closeAll(); app.settings.update { Prefs(hideFromAccessibility = false, blockScreenshots = false, hideRecents = false, terminalTheme = "light", topBar = true) } }; app.deleteAll()
-        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); find(By.text("Tap2Shell"), 60_000)
+        restartApp(); find(By.text("Tap2Shell"), 60_000)
     }
     private fun open(): LiveSession {
         val before = app.sessions.terminals.value.map { it.id }.toSet(); find(By.textContains(" · ADB")); Thread.sleep(700)
@@ -40,7 +40,7 @@ class ShizukuTest {
         while (l.state.value == State.CONNECTING && System.currentTimeMillis() < end) { d.findObject(allow)?.click(); Thread.sleep(300) }
         return l
     }
-    private fun home() { app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); find(By.desc(s(R.string.settings)), 30_000) }
+    private fun home() { restartApp(); find(By.desc(s(R.string.settings)), 30_000) }
     private fun up() = shell("pidof shizuku_server").isNotBlank()
 
     @Test fun adbShell() {

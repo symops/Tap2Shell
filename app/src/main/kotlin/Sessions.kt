@@ -57,7 +57,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
     fun send(text: String) = (host?.scrollToBottom() ?: Unit).let { terminal.write(text.trimEnd('\n', '\r').replace("\r\n", "\n").replace('\n', '\r') + "\r") }
 
     /** Normal end; without replay, so a finished session can still be opened from the list. */
-    val ended = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val ended = MutableStateFlow(false)
     private var connectedAt = 0L
     /**
      * A normal exit, as opposed to a drop or an error, which must stay on screen. The exit code of a shell is that of its last command, so it means
@@ -75,7 +75,7 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
             else -> app.getString(R.string.session_closed)
         } + "]\u001b[0m\r\n")
         app.sessions.dropFinishedTwins(this); app.sessions.changed()
-        if (endedByUser(exitCode, error)) ended.tryEmit(Unit)
+        if (endedByUser(exitCode, error)) ended.value = true
     }
     override fun onTextChanged(s: TerminalSession) {
         host?.onScreenUpdated(); output = SystemClock.elapsedRealtime()

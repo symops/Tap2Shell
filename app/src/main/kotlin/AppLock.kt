@@ -21,6 +21,7 @@ class AppLock(private val settings: Settings) {
     fun onShown() {
         val p = settings.prefs.value
         if (p.lock && hiddenAt != 0L && SystemClock.elapsedRealtime() - hiddenAt >= p.lockAfterSec * 1000L) locked.value = true
+        hiddenAt = 0 // the absence is over: a screen made anew later must not lock again
     }
 
     /** With an app PIN set, the system credential is not accepted: otherwise the PIN would be pointless. */

@@ -78,7 +78,7 @@ private val connectionSaver = androidx.compose.runtime.saveable.Saver<Connection
     val v = c ?: return
     val ids by remember { app.dao.identities() }.collectAsStateWithLifecycle(emptyList()); val groups by remember { app.dao.groups() }.collectAsStateWithLifecycle(emptyList())
     val snippets by remember { app.dao.snippets() }.collectAsStateWithLifecycle(emptyList()); val all by remember { app.dao.connections() }.collectAsStateWithLifecycle(emptyList())
-    var newGroup by remember { mutableStateOf<String?>(null) }; val ctx = LocalContext.current
+    var newGroup by rememberSaveable { mutableStateOf<String?>(null) }; val ctx = LocalContext.current
     val net = v.type != Protocol.LOCAL; val ssh = v.type == Protocol.SSH || v.type == Protocol.MOSH
     Editor(act, id == 0L, R.string.connection, !net || (v.host.isNotBlank() && ' ' !in v.host.trim() && validPort(port)), {
         val users = app.dao.routedThrough(id); if (users.isNotEmpty()) error(ctx.getString(R.string.used_as_jump, users.joinToString { it.title }))
@@ -111,14 +111,35 @@ private val connectionSaver = androidx.compose.runtime.saveable.Saver<Connection
 
 private suspend fun forgetPhoneKeys() = withContext(Dispatchers.IO) { runCatching { PhoneKeys.keepOnly(app.dao.allIdentities().mapNotNull { it.phoneKey }.toSet()) } }
 
+/** An identity being edited. */
+private class Draft(loaded: Boolean) {
+    var loaded by mutableStateOf(loaded); var name by mutableStateOf(""); var user by mutableStateOf(""); var pass by mutableStateOf(""); var phrase by mutableStateOf(""); var key by mutableStateOf<KeyInfo?>(null)
+    var paste by mutableStateOf<String?>(null); var phone by mutableStateOf<String?>(null); var place by mutableStateOf<PhoneKeys.Place?>(null); var cert by mutableStateOf("")
+    private val token = System.nanoTime()
+    /** The editor is left for good. Behind the lock, or when the system destroys the window, it comes back. */
+    fun left(a: MainActivity) { if (parked === this && !app.lock.locked.value && (a.isFinishing || !a.isDestroyed && !a.isChangingConfigurations)) parked = null }
+    companion object {
+        /** A key may still be on its way from a file into a form that the lock has just removed, so the form itself must come back, not its copy. The copy is for a new process. */
+        private var parked: Draft? = null
+        private fun text(b: Any?) = Vault.openText(b as ByteArray?).orEmpty()
+        /** The saved state leaves the process, so secrets are encrypted in it. If that fails, nothing is saved: a half of an identity must not replace the stored one. */
+        val saver = androidx.compose.runtime.saveable.Saver<Draft, ArrayList<Any?>>(
+            { d -> runCatching { arrayListOf<Any?>(d.loaded, d.name, d.user, Vault.seal(d.pass), Vault.seal(d.phrase), d.key?.run { privateKey.takeIf { it.isNotEmpty() }?.let(Vault::seal) }, d.key?.publicKey, d.key?.fingerprint, d.key?.encrypted, d.paste != null, Vault.seal(d.paste), d.phone, d.cert, d.token).also { parked = d } }.getOrNull() },
+            { l -> parked?.takeIf { it.token == l[13] } ?: runCatching { Draft(l[0] as Boolean).apply { name = l[1] as String; user = l[2] as String; pass = text(l[3]); phrase = text(l[4]); (l[8] as Boolean?)?.let { key = KeyInfo((l[5] as ByteArray?)?.let(Vault::open) ?: ByteArray(0), l[6] as String?, l[7] as String?, it) }
+                if (l[9] as Boolean) paste = text(l[10]); phone = l[11] as String?; place = phone?.let(PhoneKeys::place); cert = l[12] as String } }.getOrNull() })
+    }
+}
+
 @Composable fun IdentityEditor(act: Actions, id: Long) {
-    var old by remember { mutableStateOf<Identity?>(null) }; var loaded by remember { mutableStateOf(id == 0L) }
-    var name by remember { mutableStateOf("") }; var user by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var phrase by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf<KeyInfo?>(null) }; var paste by remember { mutableStateOf<String?>(null) }; var gen by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
-    var phone by remember { mutableStateOf<String?>(null) }; var place by remember { mutableStateOf<PhoneKeys.Place?>(null) }; var inPhone by remember { mutableStateOf(false) }; var cert by remember { mutableStateOf("") }
+    val draft = rememberSaveable(saver = Draft.saver) { Draft(id == 0L) }; DisposableEffect(draft) { onDispose { draft.left(act.activity) } }
+    var old by remember { mutableStateOf<Identity?>(null) }; var loaded by draft::loaded
+    var name by draft::name; var user by draft::user; var pass by draft::pass; var phrase by draft::phrase
+    var key by draft::key; var paste by draft::paste; var gen by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
+    var phone by draft::phone; var place by draft::place; var inPhone by remember { mutableStateOf(false) }; var cert by draft::cert
     val ctx = LocalContext.current; val bad = stringResource(R.string.bad_key)
     LaunchedEffect(id) { if (id != 0L) app.dao.identity(id)?.let { i ->
-        old = i; name = i.name; user = i.username
+        old = i; if (loaded) return@LaunchedEffect // what is typed was kept
+        name = i.name; user = i.username
         withContext(Dispatchers.IO) { pass = Vault.openText(i.password).orEmpty(); phrase = Vault.openText(i.passphrase).orEmpty(); i.privateKey?.let { key = KeyInfo(Vault.open(it), i.publicKey, i.fingerprint, i.passphrase != null) }; cert = i.certificate.orEmpty()
             i.phoneKey?.let { phone = it; place = PhoneKeys.place(it); key = KeyInfo(ByteArray(0), i.publicKey, i.fingerprint, false) } }
         loaded = true
@@ -129,7 +150,7 @@ private suspend fun forgetPhoneKeys() = withContext(Dispatchers.IO) { runCatchin
         if (b.size > 65536) act.toast(bad) else import(b)
     } }
     if (!loaded) return
-    Editor(act, id == 0L, R.string.identity, name.isNotBlank() || user.isNotBlank(), { app.dao.delete(old!!); forgetPhoneKeys() }, {
+    Editor(act, id == 0L, R.string.identity, name.isNotBlank() || user.isNotBlank(), { old?.let { app.dao.delete(it) }; forgetPhoneKeys() }, {
         withContext(Dispatchers.Default) {
             var k = key
             // Check a key with its passphrase now, so that an error does not surface when connecting.
@@ -166,18 +187,24 @@ private suspend fun forgetPhoneKeys() = withContext(Dispatchers.IO) { runCatchin
         confirmButton = { TextButton({ import((t.trim() + "\n").toByteArray()); paste = null }) { Text(stringResource(R.string.ok)) } }) }
 }
 
+private val snippetSaver = androidx.compose.runtime.saveable.Saver<Snippet?, ArrayList<Any?>>({ it?.run { arrayListOf(id, name, content) } }, { Snippet(it[0] as Long, it[1] as String, it[2] as String) })
+
 @Composable fun SnippetEditor(act: Actions, id: Long) {
-    var s by remember { mutableStateOf<Snippet?>(if (id == 0L) Snippet(name = "", content = "") else null) }
-    LaunchedEffect(id) { if (id != 0L) s = app.dao.snippet(id) }
+    var s by rememberSaveable(stateSaver = snippetSaver) { mutableStateOf<Snippet?>(if (id == 0L) Snippet(name = "", content = "") else null) }
+    LaunchedEffect(id) { if (s == null) s = app.dao.snippet(id) }
     val v = s ?: return
     Editor(act, id == 0L, R.string.snippet, v.name.isNotBlank() && v.content.isNotBlank(), { app.dao.delete(v) }, { app.dao.save(v) }) {
         Field(v.name, { s = v.copy(name = it) }, stringResource(R.string.name)); Field(v.content, { s = v.copy(content = it) }, stringResource(R.string.commands), lines = 5, hint = stringResource(R.string.snippet_hint))
     }
 }
 
+private val forwardSaver = androidx.compose.runtime.saveable.Saver<PortForward?, ArrayList<Any?>>(
+    { it?.run { arrayListOf(id, name, connectionId, mode.name, localPort, host, remotePort, openInBrowser) } },
+    { PortForward(it[0] as Long, it[1] as String, it[2] as Long, ForwardMode.valueOf(it[3] as String), it[4] as Int, it[5] as String, it[6] as Int, it[7] as Boolean) })
+
 @Composable fun ForwardEditor(act: Actions, id: Long) {
-    var s by remember { mutableStateOf<PortForward?>(if (id == 0L) PortForward() else null) }; var lp by remember { mutableStateOf("8080") }; var rp by remember { mutableStateOf("80") }
-    LaunchedEffect(id) { if (id != 0L) app.dao.forward(id)?.let { s = it; lp = it.localPort.toString(); rp = it.remotePort.toString() } }
+    var s by rememberSaveable(stateSaver = forwardSaver) { mutableStateOf<PortForward?>(if (id == 0L) PortForward() else null) }; var lp by rememberSaveable { mutableStateOf("8080") }; var rp by rememberSaveable { mutableStateOf("80") }
+    LaunchedEffect(id) { if (s == null) app.dao.forward(id)?.let { s = it; lp = it.localPort.toString(); rp = it.remotePort.toString() } }
     val v = s ?: return
     val hosts by remember { app.dao.connections() }.collectAsStateWithLifecycle(emptyList()); val socks = v.mode == ForwardMode.SOCKS
     // Android apps cannot use ports below 1024.

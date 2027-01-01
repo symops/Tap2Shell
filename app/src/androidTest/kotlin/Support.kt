@@ -42,7 +42,11 @@ fun <T> steadily(f: () -> T): T { repeat(4) { try { return f() } catch (_: andro
 fun androidx.test.uiautomator.UiDevice.findFresh(by: androidx.test.uiautomator.BySelector, ms: Long): androidx.test.uiautomator.UiObject2 {
     val u = androidx.test.uiautomator.Until.findObject(by); wait(u, ms / 2)?.let { o -> Thread.sleep(60); try { o.visibleBounds; return o } catch (_: androidx.test.uiautomator.StaleObjectException) {} } // of a screen that is leaving
     android.util.Log.i("T2S", "refreshing the screen for $by"); runCatching { ui.serviceInfo = ui.serviceInfo }
-    return wait(u, ms - ms / 2) ?: throw AssertionError("not on screen: $by")
+    wait(u, ms - ms / 2)?.let { return it }
+    // Android 17 may ask about wireless debugging, which Shizuku turns on, over the app at any moment
+    val sys = androidx.test.uiautomator.By.pkg("com.android.systemui")
+    if (hasObject(sys.textStartsWith("Allow wireless debugging"))) { runCatching { findObject(androidx.test.uiautomator.By.pkg("com.android.systemui").text("Cancel"))?.click() }; Thread.sleep(700); wait(u, ms)?.let { return it } }
+    throw AssertionError("not on screen: $by")
 }
 
 class Answers(private val password: String? = PASS) : Prompter, HostKeyStore {
@@ -115,4 +119,29 @@ class Snapshot(private val after: () -> Unit = {}) : org.junit.rules.TestWatcher
         val logs = kotlinx.coroutines.runBlocking { app.dao.allConnections() }.joinToString("\n") { "== ${it.title}\n" + app.logs.lines(app.logs.key(it)).value.joinToString("\n") }
         java.io.File(dir, t.methodName + ".log").writeText(logs + onMain { app.sessions.terminals.value.joinToString("") { "\n== screen ${it.title} ${it.state.value}\n" + it.terminal.emulator?.screen?.transcriptText.orEmpty().takeLast(1500) } })
     } }
+}
+
+/** Opens the app anew and waits for the new window: the old one looks the same, and a tap there would be lost. */
+fun restartApp() {
+    fun windows() = onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().let { m -> listOf(androidx.test.runner.lifecycle.Stage.RESUMED, androidx.test.runner.lifecycle.Stage.PAUSED, androidx.test.runner.lifecycle.Stage.STOPPED, androidx.test.runner.lifecycle.Stage.STARTED, androidx.test.runner.lifecycle.Stage.CREATED).flatMap { m.getActivitiesInStage(it) } }.filterIsInstance<MainActivity>() }
+    onMain { if (!app.settings.prefs.value.lock) app.lock.locked.value = false } // left by a test of the lock
+    val old = windows().toSet(); app.startActivity(android.content.Intent(app, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    waitFor("a new window", 60_000) { windows().any { it !in old && it.window.decorView.isLaidOut } && windows().none { it in old && it.hasWindowFocus() } }
+    // A window that is drawn may still get no touches for seconds. Its own dialog may have the focus instead; before Android 10 there is no way to ask about it.
+    val end = System.currentTimeMillis() + if (android.os.Build.VERSION.SDK_INT >= 29) 20_000 else 5_000
+    fun focused() = windows().any { it !in old && it.hasWindowFocus() } || android.os.Build.VERSION.SDK_INT >= 29 && onMain { android.view.inspector.WindowInspector.getGlobalWindowViews().any { it.hasWindowFocus() } }
+    while (!focused() && System.currentTimeMillis() < end) Thread.sleep(100)
+    if (!focused()) android.util.Log.w("T2S", "the new window has no focus")
+}
+
+/** Opens a tab of the main screen. A lost tap is repeated and described in taps.txt; a tab that opened and then changed by itself is an error of the app, and the test goes on to fail. */
+fun androidx.test.uiautomator.UiDevice.openTab(id: Int) {
+    val name = androidx.test.uiautomator.By.pkg(app.packageName).text(app.getString(id)); fun open() = findObjects(name).size >= 2 // the title and the label
+    repeat(3) { n ->
+        val o = findFresh(name, 15_000); val at = o.visibleBounds; steadily { findFresh(name, 5000).click() }
+        val end = System.currentTimeMillis() + 5000; while (System.currentTimeMillis() < end) { if (open()) return; Thread.sleep(100) }
+        val now = runCatching { findObject(name)?.visibleBounds }.getOrNull()
+        java.io.File(app.getExternalFilesDir(null), "taps.txt").appendText("${java.time.LocalTime.now()} attempt $n, ${app.getString(id)}: tapped at $at, now at $now, ${shell("dumpsys window").lines().filter { "mCurrentFocus" in it || "mFocusedApp" in it }.joinToString { it.trim() }}\n")
+    }
+    throw AssertionError("the tab does not open: ${app.getString(id)}")
 }
