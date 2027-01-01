@@ -103,6 +103,7 @@
     <string name="file_exists">„%1$s” już istnieje</string>
     <string name="saved">Zapisano „%1$s”</string>
     <string name="cancelled">„%1$s”: anulowano, plik jest niepełny</string>
+    <string name="file_changed">Plik „%1$s” zmienił się na serwerze, nie można kontynuować przesyłania. Rozpocznij je ponownie</string>
     <string name="security">Bezpieczeństwo</string>
     <string name="block_screenshots">Blokuj zrzuty ekranu</string>
     <string name="block_screenshots_hint">Także nagrywanie i przesyłanie ekranu oraz podgląd w ostatnich aplikacjach</string>

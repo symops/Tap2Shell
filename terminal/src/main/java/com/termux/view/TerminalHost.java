@@ -20,8 +20,8 @@ import com.termux.terminal.TerminalRow;
 import com.termux.terminal.WcWidth;
 
 import java.util.Arrays;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Wraps {@link TerminalView} and fixes scrolling without editing the Termux files:
@@ -99,42 +99,30 @@ public final class TerminalHost extends FrameLayout {
     }
 
     // --- Links ---
-    private static final Pattern LINK = Pattern.compile("https?://[^\\s<>\"'`{}|\\\\^\\u2500-\\u259f]+", Pattern.CASE_INSENSITIVE);
+    private static final int LINK_ROWS = 20;
 
-    /** The web address under the finger, or null. */
-    public String linkAt(MotionEvent e) { int[] p = terminal.getColumnAndRow(e, true); return linkAt(p[0], p[1]); }
+    /** The web address under the finger, see {@link Links#at}. */
+    public List<String> linksAt(MotionEvent e) { int[] p = terminal.getColumnAndRow(e, true); return linksAt(p[0], p[1]); }
 
-    String linkAt(int column, int row) {
+    List<String> linksAt(int column, int row) {
         TerminalEmulator em = terminal.mEmulator;
-        if (em == null || column < 0 || column >= em.mColumns || row < -em.getScreen().getActiveTranscriptRows() || row >= em.mRows) return null;
-        int first = row, last = row;
-        while (first > -em.getScreen().getActiveTranscriptRows() && row - first < 20 && goesOn(em, first - 1)) first--;
-        while (last < em.mRows - 1 && last - row < 20 && goesOn(em, last)) last++;
-        StringBuilder s = new StringBuilder(); int at = -1;
+        if (em == null || column < 0 || column >= em.mColumns || row < -em.getScreen().getActiveTranscriptRows() || row >= em.mRows) return Collections.emptyList();
+        int first = Math.max(-em.getScreen().getActiveTranscriptRows(), row - LINK_ROWS), last = Math.min(em.mRows - 1, row + LINK_ROWS), at = 0;
+        String[] rows = new String[last - first + 1]; boolean[] wrapped = new boolean[rows.length];
         for (int r = first; r <= last; r++) {
             TerminalRow line = em.getScreen().allocateFullLineIfNecessary(em.getScreen().externalToInternalRow(r));
-            if (r == row) at = s.length() + line.findStartOfColumn(column);
-            s.append(line.mText, 0, line.getSpaceUsed());
+            if (r == row) at = line.findStartOfColumn(column);
+            rows[r - first] = new String(line.mText, 0, line.getSpaceUsed()); wrapped[r - first] = r < last && goesOn(em, r);
         }
-        Matcher m = LINK.matcher(s);
-        while (m.find()) {
-            int end = m.end();
-            // Punctuation after an address belongs to the sentence; a bracket does if it was opened before the address
-            while (end > m.start()) {
-                char c = s.charAt(end - 1); String u = s.substring(m.start(), end);
-                if (".,;:!?".indexOf(c) >= 0 || (c == ')' && count(u, '(') < count(u, ')')) || (c == ']' && count(u, '[') < count(u, ']'))) end--; else break;
-            }
-            if (at >= m.start() && at < end && end - m.start() > 10) return s.substring(m.start(), end);
-        }
-        return null;
+        return Links.at(rows, wrapped, row - first, at, em.mColumns);
     }
-    private static int count(String s, char c) { int n = 0; for (int i = 0; i < s.length(); i++) if (s.charAt(i) == c) n++; return n; }
-    /** Whether the line continues in the next row. Full-screen programs such as tmux wrap lines themselves, so there a row filled to the edge counts. */
+    /** Whether the line continues in the next row. Full-screen programs such as tmux wrap lines themselves, so there a row filled to the edge counts, unless the next one is indented. */
     private static boolean goesOn(TerminalEmulator em, int row) {
         if (em.getScreen().getLineWrap(row)) return true;
         if (!em.isAlternateBufferActive()) return false;
         TerminalRow r = em.getScreen().allocateFullLineIfNecessary(em.getScreen().externalToInternalRow(row));
-        return r.getSpaceUsed() > 0 && r.findStartOfColumn(em.mColumns - 1) < r.getSpaceUsed() && r.mText[r.findStartOfColumn(em.mColumns - 1)] != ' ';
+        return r.getSpaceUsed() > 0 && r.findStartOfColumn(em.mColumns - 1) < r.getSpaceUsed() && r.mText[r.findStartOfColumn(em.mColumns - 1)] != ' '
+            && em.getScreen().allocateFullLineIfNecessary(em.getScreen().externalToInternalRow(row + 1)).mText[0] != ' ';
     }
 
     // --- Search in the screen and history ---

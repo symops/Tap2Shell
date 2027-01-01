@@ -103,6 +103,7 @@
     <string name="file_exists">「%1$s」は既に存在します</string>
     <string name="saved">「%1$s」を保存しました</string>
     <string name="cancelled">「%1$s」: キャンセルしました。ファイルは不完全です</string>
+    <string name="file_changed">サーバー上の「%1$s」が変更されたため、転送を続行できません。もう一度開始してください</string>
     <string name="security">セキュリティ</string>
     <string name="block_screenshots">スクリーンショットを禁止</string>
     <string name="block_screenshots_hint">画面の録画、キャスト、最近使ったアプリのプレビューも禁止します</string>

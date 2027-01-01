@@ -62,7 +62,7 @@ class UiTest {
         find(By.text(s(R.string.ask_every_time))).click(); find(By.text("fresh")).click(); find(By.desc(s(R.string.save))).click(); find(By.text("draft"))
         val (c, i) = runBlocking { app.dao.allConnections().single() to app.dao.allIdentities().single() }; assertEquals(listOf("draft", "draft.example", 2022, i.id), listOf(c.name, c.host, c.port, c.identityId))
         // An existing connection is loaded once and then keeps the changes
-        find(By.desc(s(R.string.more))).click(); find(By.text(s(R.string.edit))).click(); typed("existing"); field(R.string.name, "changed"); onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single().recreate() }; Thread.sleep(3000)
+        steadily { find(By.desc(s(R.string.more))).click() }; steadily { find(By.text(s(R.string.edit))).click() }; typed("existing"); field(R.string.name, "changed"); onMain { androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).single().recreate() }; Thread.sleep(3000)
         find(By.clazz("android.widget.EditText").text("changed")); find(By.desc(s(R.string.save))).click(); find(By.text("changed")); assertEquals(1, runBlocking { app.dao.allConnections() }.size)
     }
 
@@ -92,6 +92,11 @@ class UiTest {
 
     /** The app locks as soon as the system file picker opens, and when the user leaves during a long transfer. Neither may break the transfer. */
     @Test fun filesAreTransferredBehindTheLock() {
+        // The emulator itself may lose its Wi-Fi, and that does break a transfer off: once more, but only then
+        val began = app.network.changes
+        try { transferBehindTheLock() } catch (e: AssertionError) { if (app.network.changes == began) throw e; android.util.Log.w("T2S", "the network was lost, once more", e); start(); transferBehindTheLock() }
+    }
+    private fun transferBehindTheLock() {
         val tag = "t2s-${android.os.Build.VERSION.SDK_INT}-lock"; val home = "/home/$USER/$tag"; val l = SshLink(Endpoint(HOST, mine.base, Credentials(USER, PASS)), Answers().env); l.connect()
         l.exec("rm -rf $home; mkdir $home; head -c 300000 /dev/urandom > $home/$tag-small; head -c 60000000 /dev/urandom > $home/$tag-big; cat $home/$tag-big $home/$tag-big $home/$tag-big $home/$tag-big > $home/x; mv $home/x $home/$tag-big", 60_000)
         fun local(n: String) = "/sdcard/Download/$n"
@@ -687,8 +692,32 @@ class UiTest {
             row("it's new", R.string.delete); find(By.text("$home/it's new")); steady(By.clickable(true).hasDescendant(By.text(s(R.string.delete)))); assertTrue(d.wait(Until.gone(By.text("it's new")), 15_000)); find(By.text("sub")); assertFalse("it's new" in l.exec("ls $home", 10_000))
             // The server drops the connection: an error, and the screen can be left
             l.exec("pkill -u $USER -f '[s]shd.*notty' ; true", 10_000)
-            val before = app.sessions.files.value.single(); waitFor("drop noticed", 20_000) { !before.link!!.isConnected }; find(By.text("sub")).click(); waitFor("not hanging", 25_000) { !d.hasObject(By.clazz("android.widget.ProgressBar")) }; find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); waitFor("closed") { app.sessions.files.value.isEmpty() }
+            val before = app.sessions.files.value.single(); waitFor("drop noticed", 20_000) { !before.link!!.isConnected }; onMain { app.settings.update { it.copy(reconnect = false) } }; find(By.text("sub")).click(); waitFor("not hanging", 25_000) { !d.hasObject(By.clazz("android.widget.ProgressBar")) }; find(By.text(home))
+            // With reconnecting on, the same tap restores the connection
+            onMain { app.settings.update { it.copy(reconnect = true) } }; Thread.sleep(3500); find(By.text("sub")).click(); find(By.text("$home/sub"), 30_000); assertTrue(before.link!!.isConnected); find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); waitFor("closed") { app.sessions.files.value.isEmpty() }
         } finally { shell("rm -f /sdcard/Download/$local /sdcard/Download/$tag-two"); l.close(); SshLink(Endpoint(HOST, base, Credentials(USER, PASS)), Answers().env).use { it.connect(); it.exec("rm -rf $home", 10_000) } }
+    }
+    /** The server drops the connection in the middle of a big file: the transfer goes on by itself, and the file is the same. */
+    @Test fun brokenTransferGoesOnOverSftp() = brokenTransfer(false)
+    @Test fun brokenTransferGoesOnOverScp() = brokenTransfer(true)
+    private fun brokenTransfer(scp: Boolean) {
+        val tag = "cut${android.os.Build.VERSION.SDK_INT}${if (scp) "scp" else "sftp"}"; val home = "/home/$USER/$tag"; val local = "/sdcard/Download/$tag.bin"; val full = 120_000_000L; val docs = java.util.regex.Pattern.compile(".*documentsui")
+        onServer("rm -rf $home; mkdir $home; head -c 30000000 /dev/urandom > $home/p; cat $home/p $home/p $home/p $home/p > $home/$tag.bin; rm $home/p"); shell("rm -f $local")
+        fun size() = shell("stat -c %s $local").trim().toLongOrNull() ?: 0L
+        fun there() = onServer("stat -c %s $home/$tag.bin 2>/dev/null; true").trim().toLongOrNull() ?: 0L
+        fun sums() = onServer("md5sum $home/$tag.bin").take(32) to shell("md5sum $local").take(32)
+        fun cut(what: String, now: () -> Long) {
+            val live = app.sessions.files.value.single(); val old = live.link!!; val t = System.nanoTime(); val first = now(); waitFor("$what goes", 30_000) { now() > 5_000_000 }; val speed = (now() - first) * 1000.0 / (System.nanoTime() - t)
+            runCatching { onServer("pkill -u $USER -f '[s]shd.*notty'; true") }; waitFor("$what: drop noticed", 20_000) { !old.isConnected }
+            val at = now(); assertTrue("$what ended before the drop: $at", at < full); waitFor("$what: a new connection", 60_000) { live.link !== old && live.link!!.isConnected }; val again = System.nanoTime(); val from = now(); waitFor("$what ends", 240_000) { Thread.sleep(300); now() == full }; android.util.Log.i("T2S", "$tag, $what: $speed MB/s before the drop at $at, ${(full - from) * 1000.0 / (System.nanoTime() - again)} MB/s after")
+        }
+        try {
+            runBlocking { val i = app.dao.save(Identity(name = "t", username = USER, password = Vault.seal(PASS))); app.dao.save(Connection(name = "bench", host = HOST, port = mine.base, identityId = i)) }
+            find(By.text("bench")); find(By.desc(s(R.string.more))).click(); find(By.text(s(if (scp) R.string.files_scp else R.string.files))).click(); find(By.text(s(R.string.trust)), 20_000).click(); find(By.text("/home/$USER"), 30_000); find(By.text(tag)).click(); find(By.text(home))
+            steadily { find(By.text("$tag.bin")).click() }; saveInPicker(); cut("download") { size() }; waitFor("idle", 30_000) { !d.hasObject(By.clazz("android.widget.ProgressBar")) }; sums().let { (a, b) -> assertEquals("downloaded", a, b) }
+            onServer("rm $home/$tag.bin"); find(By.desc(s(R.string.upload))).click(); find(By.pkg(docs).text("$tag.bin"), 20_000).click(); cut("upload") { there() }; find(By.pkg(pkg).text("$tag.bin"), 60_000); sums().let { (a, b) -> assertEquals("uploaded", b, a) }
+            assertEquals("one connection", 1, app.sessions.files.value.size); find(By.desc(s(R.string.back))).click(); find(By.desc(s(R.string.settings))); waitFor("closed") { app.sessions.files.value.isEmpty() }
+        } finally { shell("rm -f $local"); runCatching { onServer("rm -rf $home") } }
     }
     /** A server without the SFTP program: SCP is first in the menu, the SFTP error explains itself and leads to SCP without another login. */
     @Test fun filesOverScpWhenThereIsNoSftp() {

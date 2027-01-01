@@ -55,7 +55,11 @@ class ProtocolMatrixTest {
             val d = f.join(f.home(), "t2s тест ${android.os.Build.VERSION.SDK_INT}"); f.list(f.home()).find { it.path == d }?.let(f::delete); f.mkdir(d)
             val data = ByteArray(1_500_000) { (it * 7).toByte() }
             f.upload(data.inputStream(), f.join(d, "a.bin"), data.size.toLong()) { true }; val o = ByteArrayOutputStream(); f.download(f.join(d, "a.bin"), o) { true }
-            assertArrayEquals(data, o.toByteArray()); assertEquals(1_500_000L, f.list(d).single().size); f.delete(f.list(f.home()).first { it.path == d })
+            assertArrayEquals(data, o.toByteArray()); assertEquals(1_500_000L, f.list(d).single().size); assertEquals(1_500_000L, f.stat(f.join(d, "a.bin"))!!.size); assertNull(f.stat(f.join(d, "no")))
+            // Both directions from the middle, as after a lost connection
+            val part = ByteArrayOutputStream().apply { write(data, 0, 700_001) }; f.resumeDownload(f.join(d, "a.bin"), part, 700_001) { true }; assertArrayEquals("resumed download", data, part.toByteArray())
+            f.upload(data.inputStream(0, 700_001), f.join(d, "b.bin"), 700_001) { true }; f.resumeUpload(data.inputStream(), f.join(d, "b.bin"), data.size.toLong()) { true }
+            ByteArrayOutputStream().let { b -> f.download(f.join(d, "b.bin"), b) { true }; assertArrayEquals("resumed upload", data, b.toByteArray()) }; f.delete(f.list(f.home()).first { it.path == d })
     }
     @Test fun forwardsAndJump() = each("Forwards") { s ->
         SshLink(ep(s), Answers().env).use { l ->

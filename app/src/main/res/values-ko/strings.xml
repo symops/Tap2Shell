@@ -103,6 +103,7 @@
     <string name="file_exists">‘%1$s’이(가) 이미 있습니다</string>
     <string name="saved">‘%1$s’ 저장됨</string>
     <string name="cancelled">‘%1$s’: 취소됨, 파일이 불완전합니다</string>
+    <string name="file_changed">서버의 ‘%1$s’ 파일이 변경되어 전송을 계속할 수 없습니다. 다시 시작하세요</string>
     <string name="security">보안</string>
     <string name="block_screenshots">스크린샷 차단</string>
     <string name="block_screenshots_hint">화면 녹화, 전송 및 최근 앱 미리보기도 차단합니다</string>

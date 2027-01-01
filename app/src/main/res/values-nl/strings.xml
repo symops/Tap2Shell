@@ -103,6 +103,7 @@
     <string name="file_exists">‘%1$s’ bestaat al</string>
     <string name="saved">‘%1$s’ opgeslagen</string>
     <string name="cancelled">‘%1$s’: geannuleerd, bestand is onvolledig</string>
+    <string name="file_changed">‘%1$s’ is op de server gewijzigd, de overdracht kan niet worden voortgezet. Start deze opnieuw</string>
     <string name="security">Beveiliging</string>
     <string name="block_screenshots">Screenshots blokkeren</string>
     <string name="block_screenshots_hint">Ook schermopname, casten en het voorbeeld bij recente apps</string>

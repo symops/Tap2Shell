@@ -1,6 +1,7 @@
 package com.symo.tap2shell
 
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -25,12 +26,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.symo.tap2shell.transport.Backoff
+import com.symo.tap2shell.transport.PermanentError
 import com.symo.tap2shell.transport.ssh.RemoteFile
 import com.symo.tap2shell.transport.ssh.RemoteFiles
 import kotlinx.coroutines.*
 import java.io.IOException
 
-internal class Transfer(val name: String) { var bytes by mutableLongStateOf(0L); @Volatile var cancelled = false }
+internal class Transfer(val name: String) {
+    var bytes by mutableLongStateOf(0L); @Volatile var cancelled = false
+    /** The connection is being restored. */
+    var waiting by mutableStateOf(false)
+    fun count(n: Long): Boolean { bytes = n; return !cancelled }
+}
 
 /**
  * An open file browser. It does not belong to the screen: the app lock removes the screen, and the system may destroy it,
@@ -52,26 +60,70 @@ class Browser(private val id: Long, private val scp: Boolean, private val start:
             val r = s.client!!; if (start == null || try { show(r, start); false } catch (e: CancellationException) { throw e } catch (e: Exception) { true }) show(r, withContext(Dispatchers.IO) { r.home() }) } }
         catch (e: CancellationException) { throw e } catch (e: Exception) { failed = localized(e.message ?: e.toString()) } finally { busy = false }
     } }
-    fun work(f: suspend (RemoteFiles) -> Unit) { val c = live?.client ?: return; scope.launch { busy = true; try { f(c) } catch (e: CancellationException) { throw e } catch (e: Exception) { conn?.let { app.logs.writer(it)("files: ${e.message ?: e}") }; notice = if (live?.link?.isConnected == false) app.getString(R.string.not_connected) else localized(e.message ?: e.toString()) } finally { busy = false } } }
+    fun work(f: suspend (RemoteFiles) -> Unit) { val l = live ?: return; if (l.client == null) return; scope.launch { busy = true; try {
+        if (l.link?.isConnected == false && app.settings.prefs.value.reconnect) app.sessions.reconnectFiles(l) // lost while nobody was looking
+        f(l.client!!) } catch (e: CancellationException) { throw e } catch (e: Exception) { conn?.let { app.logs.writer(it)("files: ${e.message ?: e}") }; notice = if (live?.link?.isConnected == false) app.getString(R.string.not_connected) else localized(e.message ?: e.toString()) } finally { busy = false } } }
     suspend fun show(c: RemoteFiles, path: String) { val (d, l) = withContext(Dispatchers.IO) { val r = c.resolve(path); r to c.list(r) }; dir = d; files = l; conn?.let { app.logs.writer(it)("files: $d, items: ${l.size}") } }
     /** SCP in the connection where SFTP was refused. */
     fun useScp(open: LiveFiles) { failed = null; scope.launch { busy = true
-        try { val s = withContext(Dispatchers.IO) { open.link!!.scp() }; open.client = s; show(s, withContext(Dispatchers.IO) { s.home() }) } catch (e: CancellationException) { throw e } catch (e: Exception) { open.refusal = null; failed = localized(e.message ?: e.toString()) } finally { busy = false } } }
+        try { val s = withContext(Dispatchers.IO) { open.link!!.scp() }; open.client = s; open.scp = true; show(s, withContext(Dispatchers.IO) { s.home() }) } catch (e: CancellationException) { throw e } catch (e: Exception) { open.refusal = null; failed = localized(e.message ?: e.toString()) } finally { busy = false } } }
     fun upload(uris: List<Uri>) { val d = dir; if (d != null && uris.isNotEmpty()) work { c ->
         for (u in uris) {
-            val name = fileName(app, u); val t = Transfer(name); transfer = t; val target = c.join(d, name)
-            try { withContext(Dispatchers.IO) {
-                // Never overwrite an existing file silently.
-                if (c.exists(target)) throw IOException(app.getString(R.string.file_exists, name))
-                openFile(app, u) { i, size -> c.upload(i, target, size) { t.bytes = it; !t.cancelled } }
-            } } finally { transfer = null }
+            val name = fileName(app, u); val t = Transfer(name); val target = c.join(d, name)
+            // Never overwrite an existing file silently.
+            if (withContext(Dispatchers.IO) { live!!.client!!.exists(target) }) throw IOException(app.getString(R.string.file_exists, name))
+            (withContext(Dispatchers.IO) { app.contentResolver.openFileDescriptor(u, "r") } ?: throw IOException(u.toString())).use { p -> java.io.FileInputStream(p.fileDescriptor).use { i ->
+                resuming(t) { now, again -> if (!again) now.upload(i, target, p.statSize, t::count) else { i.channel.position(0); now.resumeUpload(i, target, p.statSize, t::count) } }
+            } }
             if (t.cancelled) break
         }
-        show(c, d)
+        show(live!!.client!!, d)
     } }
     fun download(f: RemoteFile, u: Uri) = work { c ->
-        val t = Transfer(f.name); transfer = t
-        try { withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(u, "wt")!!.use { o -> c.download(f.path, o) { t.bytes = it; !t.cancelled } } }; notice = app.getString(if (t.cancelled) R.string.cancelled else R.string.saved, f.name) } finally { transfer = null }
+        val t = Transfer(f.name); val first = withContext(Dispatchers.IO) { runCatching { c.stat(f.path) }.getOrNull() }
+        withContext(Dispatchers.IO) { Counted(app.contentResolver.openOutputStream(u, "wt")!!) }.use { o ->
+            resuming(t) { now, again -> if (!again) now.download(f.path, o, t::count) else {
+                // The rest of another version of the file would make a mix of the two
+                val same = now.stat(f.path); if (first == null || same == null || same.size != first.size || same.mtime != first.mtime) throw IOException(app.getString(R.string.file_changed, f.name))
+                if (o.count < first.size) now.resumeDownload(f.path, o, o.count, t::count)
+                if (!t.cancelled && o.count != first.size) throw IOException(app.getString(R.string.file_changed, f.name))
+            } }
+        }
+        notice = app.getString(if (t.cancelled) R.string.cancelled else R.string.saved, f.name)
+    }
+    /** What has reached the file; the stream stays open while the connection is being restored. */
+    private class Counted(private val o: java.io.OutputStream) : java.io.OutputStream() {
+        @Volatile var count = 0L
+        override fun write(b: Int) { o.write(b); count++ }
+        override fun write(b: ByteArray, off: Int, n: Int) { o.write(b, off, n); count += n }
+        override fun flush() = o.flush()
+        override fun close() = o.close()
+    }
+
+    /** Runs a transfer, and when the connection is lost, restores it and goes on from the same place: [f] gets true then. */
+    private suspend fun resuming(t: Transfer, f: (RemoteFiles, Boolean) -> Unit) {
+        val l = live!!; val log = app.logs.writer(l.connection); var again = false; var attempt = 0; transfer = t
+        try { while (true) {
+            val since = SystemClock.elapsedRealtime(); var lost: Exception
+            // After a change of the network no answer will come over the old connection: do not wait for a timeout
+            val watch = scope.launch { var seen = app.network.changes; while (true) { delay(500); if (app.network.changes != seen) { seen = app.network.changes; withContext(Dispatchers.IO) { l.link?.takeIf { it.orphaned }?.close() } } } }
+            try { withContext(Dispatchers.IO) { f(l.client!!, again) }; return } catch (e: CancellationException) { throw e } catch (e: Exception) { lost = e } finally { watch.cancel() }
+            if (t.cancelled) return
+            delay(300); if (!app.settings.prefs.value.reconnect || l.link?.isConnected == true) throw lost
+            log("files: connection lost at byte ${t.bytes} of ${t.name}: ${lost.message ?: lost}"); t.waiting = true
+            if (SystemClock.elapsedRealtime() - since > Backoff.STABLE_MS) attempt = 0
+            while (true) {
+                if (attempt >= Backoff.LIMIT) throw lost
+                if (!unlessCancelled(t) { app.network.pause(Backoff.delayMs(attempt++)) }) return
+                try { if (!unlessCancelled(t) { app.sessions.reconnectFiles(l) }) return; break } catch (e: CancellationException) { throw e } catch (e: PermanentError) { throw e } catch (e: Exception) { lost = e }
+            }
+            t.waiting = false; again = true
+        } } finally { transfer = null }
+    }
+    /** Returns false at once when the user cancels the transfer. */
+    private suspend fun unlessCancelled(t: Transfer, f: suspend () -> Unit): Boolean = coroutineScope {
+        val job = async { f() }; while (job.isActive && !t.cancelled) delay(100)
+        if (t.cancelled) { job.cancel(); false } else { job.await(); true }
     }
     fun close() { transfer?.cancelled = true; scope.cancel(); (live?.let(::listOf) ?: app.sessions.files.value.filter { it.connection.id == id && it.client == null }).forEach(app.sessions::closeFiles) }
 }
@@ -110,7 +162,8 @@ object Browsers {
             IconButton({ b.naming = null to "" }, enabled = dir != null && !busy) { Icon(Icons.Default.CreateNewFolder, stringResource(R.string.new_folder)) }
             IconButton({ put.launch(arrayOf("*/*")) }, enabled = dir != null && !busy) { Icon(Icons.Default.Upload, stringResource(R.string.upload)) }
         }) }) { pad -> Column(Modifier.padding(pad)) {
-        transfer?.let { t -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text("${t.name} · ${Formatter.formatShortFileSize(ctx, t.bytes)}", Modifier.weight(1f), maxLines = 1); TextButton({ t.cancelled = true }) { Text(stringResource(R.string.cancel)) } } }
+        transfer?.let { t -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) {
+            Text("${t.name} · ${Formatter.formatShortFileSize(ctx, t.bytes)}", maxLines = 1); if (t.waiting) Text(stringResource(R.string.reconnecting), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }; TextButton({ t.cancelled = true }) { Text(stringResource(R.string.cancel)) } } }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn {
             if (dir != null && dir != "/") item { ListItem({ Text("..") }, Modifier.clickable(!busy) { up() }, leadingContent = { Icon(Icons.Default.Folder, null) }) }

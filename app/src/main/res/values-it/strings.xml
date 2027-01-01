@@ -103,6 +103,7 @@
     <string name="file_exists">“%1$s” esiste già</string>
     <string name="saved">“%1$s” salvato</string>
     <string name="cancelled">“%1$s”: annullato, file incompleto</string>
+    <string name="file_changed">“%1$s” è cambiato sul server, il trasferimento non può continuare. Avviarlo di nuovo</string>
     <string name="security">Sicurezza</string>
     <string name="block_screenshots">Blocca screenshot</string>
     <string name="block_screenshots_hint">Anche registrazione e trasmissione dello schermo e anteprima nelle app recenti</string>

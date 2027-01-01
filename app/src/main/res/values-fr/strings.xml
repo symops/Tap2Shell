@@ -103,6 +103,7 @@
     <string name="file_exists">« %1$s » existe déjà</string>
     <string name="saved">« %1$s » enregistré</string>
     <string name="cancelled">« %1$s » : annulé, fichier incomplet</string>
+    <string name="file_changed">« %1$s » a changé sur le serveur, le transfert ne peut pas continuer. Relancez-le</string>
     <string name="security">Sécurité</string>
     <string name="block_screenshots">Bloquer les captures d’écran</string>
     <string name="block_screenshots_hint">Ainsi que l’enregistrement, la diffusion de l’écran et l’aperçu des applis récentes</string>

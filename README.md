@@ -8,13 +8,13 @@ Author: Symo.
 - Protocols: SSH (password, RSA and ED25519 keys, OpenSSH certificates, jump hosts), Mosh, Telnet, local shell.
 - IPv6 and IPv4: IPv6 is tried first, with a quick fallback to the other addresses of the host. A connection can be limited to one of them.
 - Custom DNS servers (plain DNS, unencrypted), if the system ones are not suitable.
-- Port forwarding: local, remote, SOCKS. File transfer over SCP and SFTP. Files and copied pictures can be attached right in the terminal: the app uploads them and types the path, which suits programs such as Claude Code. SCP also works on servers without the SFTP program.
+- Port forwarding: local, remote, SOCKS. File transfer over SCP and SFTP. A transfer broken by a lost connection goes on from the same place. Files and copied pictures can be attached right in the terminal: the app uploads them and types the path, which suits programs such as Claude Code. SCP also works on servers without the SFTP program.
 - Local shell with the permissions of the app or, through [Shizuku](https://shizuku.rikka.app/), with those of `adb shell`.
 - Connections and groups, identities with keys, snippets, a home screen widget, `ssh://` links.
 - SSH sessions and port forwards reconnect automatically after a dropped connection or a network change (can be turned off). The screen and history are kept, but the server starts a new shell. To keep programs running, use Mosh or turn on "Keep the session on the server" for the connection: the app then runs the shell in `tmux` (1.6 or later, must be installed on the server) and returns to it after a drop, a network change or a restart of the app. The tmux status line is hidden in these sessions; `tmux set status on` brings it back.
 - Connection log: addresses, server version, host key, algorithms, login methods and errors, without passwords and keys. Open it from the ⋮ menu of a connection or of the terminal.
 - Notifications when a program in a background session rings the bell or sends a message (OSC 9, OSC 777), and, on request, when it finishes or waits for an answer. They do not show the text or the host on the lock screen.
-- Web links in the terminal: tap one to see the whole address, then open or copy it.
+- Web links in the terminal: tap one to see the whole address, then open or copy it. This also works for addresses that a program has split over several lines.
 - Search in the terminal history.
 - 14 colour schemes and your own monospaced font from a TTF or OTF file.
 - On tablets and unfolded phones the list of connections stays next to the open session.

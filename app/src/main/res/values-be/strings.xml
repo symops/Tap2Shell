@@ -103,6 +103,7 @@
     <string name="file_exists">«%1$s» ужо існуе</string>
     <string name="saved">«%1$s» захаваны</string>
     <string name="cancelled">«%1$s»: скасавана, файл няпоўны</string>
+    <string name="file_changed">«%1$s» змяніўся на серверы, таму працягнуць перадачу нельга. Пачніце яе зноў</string>
     <string name="security">Бяспека</string>
     <string name="block_screenshots">Забараніць здымкі экрана</string>
     <string name="block_screenshots_hint">А таксама запіс экрана, трансляцыю і мініяцюру ў «Нядаўніх»</string>

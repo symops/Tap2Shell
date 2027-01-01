@@ -152,7 +152,9 @@ class LiveSession(val id: Long, val title: String, val connection: Connection?, 
 
 class LiveForward(val forward: PortForward) { val state = MutableStateFlow(State.CONNECTING); var link: SshLink? = null; var job: Job? = null }
 
-class LiveFiles(val connection: Connection) {
+class LiveFiles(val connection: Connection, var scp: Boolean) {
+    /** Passwords typed by the user are not asked for again when the connection is restored. */
+    internal val prompter = Remembering(app.prompts.prompter(this))
     var link: SshLink? = null; var client: RemoteFiles? = null
     /** Why there is no SFTP; the connection itself is open, so SCP can be used in it. */
     var refusal: String? = null
@@ -248,13 +250,16 @@ class Sessions(private val app: App) {
     fun stopForward(id: Long) { forwards.value[id]?.let { l -> app.prompts.cancel(l); l.link?.let { Thread(it::close).start() }; l.job?.cancel() } }
 
     suspend fun openFiles(c: Connection, scp: Boolean): LiveFiles {
-        val s = LiveFiles(c); files.update { it + s }; changed()
-        try {
-            app.logs.start(c); val link = SshLink(endpoint(c), env(s, c)); s.link = link
-            s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); if (scp) link.scp() else link.sftp() } }
-            return s
+        val s = LiveFiles(c, scp); files.update { it + s }; changed()
+        try { app.logs.start(c); connect(s); return s
         } catch (e: SftpUnavailable) { s.refusal = e.message; return s } catch (e: Exception) { closeFiles(s); throw e }
     }
+    private suspend fun connect(s: LiveFiles) {
+        val link = SshLink(endpoint(s.connection), env(s.prompter, s.connection)); s.link = link
+        s.client = withContext(Dispatchers.IO) { runInterruptible { link.connect(); if (s.scp) link.scp() else link.sftp() } }
+    }
+    /** A new connection in place of a broken one. */
+    suspend fun reconnectFiles(s: LiveFiles) { s.link?.let { Thread(it::close).start() }; s.prompter.again(); connect(s); if (s !in files.value) { s.link?.close(); throw CancellationException() } }
     fun closeFiles(s: LiveFiles) { app.prompts.cancel(s); s.link?.let { Thread(it::close).start() }; files.update { it - s }; changed() }
 
     fun closeAll() { terminals.value.forEach(::close); forwards.value.keys.forEach(::stopForward); files.value.forEach(::closeFiles) }

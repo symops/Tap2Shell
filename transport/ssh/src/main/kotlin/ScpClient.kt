@@ -100,6 +100,26 @@ class ScpClient internal constructor(private val link: SshLink, private val log:
         }, cat)
     }
 
+    @Synchronized override fun stat(path: String): RemoteFile? {
+        if (!exists(path)) return null
+        for (gnu in listOf(true, false)) ListParser.parse(run("env LC_ALL=${if (gnu) "C" else "C.UTF-8"} ls -lanL${if (gnu) GNU else ""} ${q(path)}").out, gnu).firstOrNull()?.let { return it.copy(name = path.substringAfterLast('/'), path = path) }
+        throw IOException("No size of $path")
+    }
+    /** scp itself cannot start in the middle. */
+    @Synchronized override fun resumeDownload(path: String, out: OutputStream, from: Long, progress: (Long) -> Boolean) {
+        log("SCP: going on from byte $from"); Pipe("tail -c +${from + 1} ${q(path)}").use { p -> if (copy(p.input, out, -1, { progress(from + it) }) { p.failure() } && p.end() != 0) throw p.failure() }
+    }
+    @Synchronized override fun resumeUpload(input: InputStream, path: String, size: Long, progress: (Long) -> Boolean) {
+        val from = resumeFrom(stat(path)?.size ?: 0, size); log("SCP: going on from byte $from")
+        var left = from; while (left > 0) { val n = input.skip(left); if (n <= 0) throw IOException("The file became shorter during the transfer"); left -= n }
+        // The file is opened without truncation, and dd moves to the offset. Not >>, because the previous command may still be writing there
+        Pipe("sh -c " + q("{ dd if=/dev/null bs=1 seek=$from conv=notrunc 2>/dev/null && cat; } 1<>${q(path)}")).use { p ->
+            if (!copy(input, p.output, -1, { progress(from + it) }) { p.failure() }) return
+            p.output.close(); if (p.end() != 0) throw p.failure()
+        }
+        if (size >= 0 && stat(path)?.size != size) throw IOException("The file on the server has a wrong size")
+    }
+
     /** Copies [size] bytes, or everything if it is negative. Returns false if cancelled. */
     private fun copy(from: InputStream, to: OutputStream, size: Long, progress: (Long) -> Boolean, short: () -> IOException): Boolean {
         val b = ByteArray(32 * 1024); var done = 0L

@@ -78,6 +78,10 @@ class FeaturesTest {
             // On a busy emulator a tap may last long enough to select the text instead
             if (d.wait(Until.findObject(By.text(url)), 5000) == null && d.hasObject(By.text(app.getString(android.R.string.copy)))) { android.util.Log.w("T2S", "the tap became a long one"); d.pressBack(); Thread.sleep(1000); tapOn(part) }
             find(By.text(url)); find(By.text(s(R.string.cancel))).click(); d.wait(Until.gone(By.text(url)), 5000) }
+        // A program breaks the line by itself and indents the rest. Where the address ends is a guess, so the part before the break is offered too
+        val head = "https://example.com/" + "b".repeat(cols - 28) + "/"; val tail = "Tail/releases/v1"
+        type("clear; echo '* $head'; echo '  $tail'\r"); waitFor("two lines") { screen().contains("\n  $tail\n") }; Thread.sleep(500)
+        for (part in listOf("https", "releases")) { tapOn(part); find(By.text(head + tail)); find(By.text(head)); find(By.text(s(R.string.cancel))).click(); d.wait(Until.gone(By.text(head)), 5000) }
         type("clear; echo plain text\r"); waitFor("text") { screen().lines().any { it.trim() == "plain text" } }; Thread.sleep(500); tapOn("plain"); assertNull(d.wait(Until.findObject(By.text(s(R.string.open_link))), 1500))
     }
     @Test fun fontAndSchemes() {

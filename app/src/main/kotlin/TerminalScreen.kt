@@ -6,6 +6,8 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -89,11 +91,11 @@ object TerminalThemes {
 /** Modifier keys of the extra rows: they apply to the next key press only. */
 private class Mods { var ctrl by mutableStateOf(false); var alt by mutableStateOf(false); fun clear() { ctrl = false; alt = false } }
 
-private class ViewClient(val session: LiveSession, val mods: Mods, val host: TerminalHost, val font: (Int) -> Unit, val link: (String) -> Unit, val tapped: () -> Unit) : TerminalViewClient {
+private class ViewClient(val session: LiveSession, val mods: Mods, val host: TerminalHost, val font: (Int) -> Unit, val link: (List<String>) -> Unit, val tapped: () -> Unit) : TerminalViewClient {
     private val view = host.terminal
     override fun onScale(scale: Float): Float { if (abs(scale - 1f) > 0.1f) { font(if (scale > 1) 1 else -1); return 1f }; return scale }
     /** Only the icon opens the keyboard: a tap returns input to the terminal and shows the buttons of the hidden bar. */
-    override fun onSingleTapUp(e: MotionEvent?) { view.requestFocus(); val u = e?.let(host::linkAt); if (u != null) link(u) else tapped() }
+    override fun onSingleTapUp(e: MotionEvent?) { view.requestFocus(); val u = e?.let(host::linksAt).orEmpty(); if (u.isNotEmpty()) link(u) else tapped() }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true // no suggestions or dictionary: passwords are typed in a terminal
     override fun shouldUseCtrlSpaceWorkaround() = false
@@ -139,7 +141,7 @@ private class ViewClient(val session: LiveSession, val mods: Mods, val host: Ter
     fun reconnect() { app.sessions.close(s); act.open(s.connection!!, QuickConnect.parse(s.title)?.user?.takeIf { s.connection.id == 0L }) }
     val scope = app.scope; val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { u -> if (u.isNotEmpty()) scope.launch { s.attach(u) } }
     val attach: (() -> Unit)? = if (s.connection?.type != Protocol.TELNET) { { pickFiles.launch(arrayOf("*/*")) } } else null; val upload by s.upload.collectAsStateWithLifecycle()
-    var end by remember(s) { mutableStateOf(false) }; var link by remember(s) { mutableStateOf<String?>(null) }; val watched by s.watched.collectAsStateWithLifecycle()
+    var end by remember(s) { mutableStateOf(false) }; var link by remember(s) { mutableStateOf<List<String>?>(null) }; val watched by s.watched.collectAsStateWithLifecycle()
     link?.let { u -> LinkDialog(u) { link = null } }
     fun close() { app.sessions.close(s); act.nav.popBackStack("home", false) }
     fun disconnect() { if (state == State.CLOSED) close() else end = true }
@@ -255,8 +257,10 @@ private fun toggleKeyboard(s: LiveSession) {
 @Composable private fun WatchItem(on: Boolean, f: () -> Unit) = DropdownMenuItem({ Text(stringResource(R.string.watch)) }, f, leadingIcon = { Icon(Icons.Default.Notifications, null) }, trailingIcon = if (on) { { Icon(Icons.Default.Check, null) } } else null)
 
 /** The text comes from the server, so the whole address is shown and nothing opens by itself. */
-@Composable private fun LinkDialog(url: String, close: () -> Unit) { val c = LocalContext.current
-    AlertDialog(close, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.open_link)) }, text = { Text(url) },
+@Composable private fun LinkDialog(urls: List<String>, close: () -> Unit) { val c = LocalContext.current; var url by remember(urls) { mutableStateOf(urls.first()) }
+    AlertDialog(close, title = { ScreenGuard.ForThisWindow(); Text(stringResource(R.string.open_link)) }, text = {
+        // A program has broken the line, and where the address ends is a guess: let the user choose
+        if (urls.size == 1) Text(url) else Column(Modifier.verticalScroll(rememberScrollState())) { urls.forEach { u -> Row(Modifier.fillMaxWidth().clickable { url = u }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(u == url, null); Text(u, Modifier.padding(start = 12.dp)) } } } },
         dismissButton = { Row { TextButton(close) { Text(stringResource(R.string.cancel)) }; TextButton({ close(); copyText("link", url, sensitive = false) }) { Text(stringResource(R.string.copy)) } } },
         confirmButton = { TextButton({ close(); runCatching { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)) } }) { Text(stringResource(R.string.open_)) } }) }
 

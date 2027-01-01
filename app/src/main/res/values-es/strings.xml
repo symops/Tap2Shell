@@ -103,6 +103,7 @@
     <string name="file_exists">«%1$s» ya existe</string>
     <string name="saved">«%1$s» guardado</string>
     <string name="cancelled">«%1$s»: cancelado, archivo incompleto</string>
+    <string name="file_changed">«%1$s» ha cambiado en el servidor y la transferencia no puede continuar. Iníciela de nuevo</string>
     <string name="security">Seguridad</string>
     <string name="block_screenshots">Bloquear capturas de pantalla</string>
     <string name="block_screenshots_hint">También la grabación y la emisión de la pantalla y la vista previa en Recientes</string>

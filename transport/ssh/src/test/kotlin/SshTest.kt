@@ -204,6 +204,21 @@ class SshTest {
                 println("$name, dropped, upload $up: $e"); assertTrue(System.nanoTime() - s < 25_000_000_000) }
         }
     }
+    /** A broken transfer goes on over a new connection, and the result is the same file. */
+    @Test fun transfersAreResumed() {
+        val data = ByteArray(40 shl 20).also { java.util.Random(5).nextBytes(it) }; val src = File(dir, "resume src").apply { writeBytes(data) }
+        for (scp in listOf(true, false)) for (at in listOf(0L, 1L, 5_000_003L, 39_000_000L)) {
+            val name = "${if (scp) "SCP" else "SFTP"} at $at"; val up = "$dir/it's up $scp $at"; val out = ByteArrayOutputStream(); fun open(l: SshLink) = if (scp) l.scp() else l.sftp()
+            fun broken(f: (RemoteFiles, (Long) -> Boolean) -> Unit) { if (at == 0L) return; val l = SshLink(ep(), Store().let { TransportEnv(it, it) }); l.connect(); val c = open(l); assertThrows(name, Exception::class.java) { f(c) { n -> if (n >= at) l.close(); true } } }
+            broken { c, p -> c.download(src.path, out, p) }; broken { c, p -> c.upload(src.inputStream(), up, data.size.toLong(), p) }
+            linked { l -> val c = open(l); var last = 0L; val p = { n: Long -> assertTrue("$name: back to $n", n >= last); last = n; true }
+                assertEquals(data.size.toLong(), c.stat(src.path)!!.size); assertNull(c.stat("/no/such"))
+                c.resumeDownload(src.path, out, out.size().toLong(), p); assertEquals(name, data.size.toLong(), last); assertArrayEquals(name, data, out.toByteArray())
+                last = 0; val there = File(up).length(); println("$name: ${out.size()}, on the server $there"); c.resumeUpload(src.inputStream(), up, data.size.toLong(), p); assertEquals(name, data.size.toLong(), last); assertArrayEquals(name, data, File(up).readBytes())
+                File(up).appendBytes(ByteArray(1)); assertThrows(name, IOException::class.java) { c.resumeUpload(src.inputStream(), up, data.size.toLong(), p) }; File(up).delete()
+            }
+        }
+    }
     /** Text printed by the shell startup files must not be taken for a path, a listing or a file. */
     @Test fun scpWithTalkativeShell() {
         val home = File(dir, "home").apply { mkdir() }; val rc = File(home, ".bashrc"); val d = File(dir, "talk").apply { mkdir() }; File(d, "a b").writeText("data")

@@ -17,8 +17,8 @@ android {
         applicationId = "com.symo.tap2shell"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 12
-        versionName = "1.4.2"
+        versionCode = 13
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         if (!perAbi) ndk { abiFilters += abis }
     }

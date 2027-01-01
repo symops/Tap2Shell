@@ -103,6 +103,7 @@
     <string name="file_exists">„%1$s“ existiert bereits</string>
     <string name="saved">„%1$s“ gespeichert</string>
     <string name="cancelled">„%1$s“: abgebrochen, Datei ist unvollständig</string>
+    <string name="file_changed">„%1$s“ wurde auf dem Server geändert, die Übertragung kann nicht fortgesetzt werden. Starten Sie sie erneut</string>
     <string name="security">Sicherheit</string>
     <string name="block_screenshots">Screenshots blockieren</string>
     <string name="block_screenshots_hint">Auch Bildschirmaufnahme, Übertragung und Vorschau in der App-Übersicht</string>

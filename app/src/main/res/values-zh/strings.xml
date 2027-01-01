@@ -103,6 +103,7 @@
     <string name="file_exists">“%1$s”已存在</string>
     <string name="saved">“%1$s”已保存</string>
     <string name="cancelled">“%1$s”：已取消，文件不完整</string>
+    <string name="file_changed">服务器上的“%1$s”已更改，无法继续传输。请重新开始</string>
     <string name="security">安全</string>
     <string name="block_screenshots">禁止截屏</string>
     <string name="block_screenshots_hint">同时禁止录屏、投屏和最近任务中的预览</string>
